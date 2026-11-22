@@ -433,6 +433,9 @@
 
 .tool-disclosure {
 	flex: none;
+	/* 展开后 .tool-detail（flex:1）被收起，箭头若不 auto 就会贴到工具名右边；
+	   跟思考框一样，始终钉在行尾。 */
+	margin-left: auto;
 	display: grid;
 	place-items: center;
 	color: var(--ink-4);
