@@ -1,0 +1,335 @@
+/* ============================================================
+   Responsive · 平板抽屉、移动端、触控适配
+   ============================================================ */
+
+/* 1280 以下：详情栏变成右侧抽屉 */
+@media (max-width: 1279px) {
+	.frame[data-details-drawer][data-details="open"] .details-col {
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 60;
+		width: min(380px, 100vw);
+		border-left: 0.5px solid var(--line);
+		box-shadow: var(--shadow-lg);
+		animation: slideInRight 0.24s var(--ease);
+	}
+}
+
+/* 900 以下：侧栏变成左侧抽屉，顶栏让位给菜单按钮 */
+@media (max-width: 899px) {
+	.frame,
+	.frame:not([data-sidebar-drawer]) {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.sidebar-col {
+		position: fixed;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		z-index: 70;
+		width: min(300px, 88vw);
+		border-right: 0.5px solid var(--line);
+		visibility: hidden;
+		transform: translateX(-100%);
+		transition: transform 0.26s var(--ease), visibility 0.26s;
+	}
+
+	.frame[data-sidebar-collapsed="false"] .sidebar-col {
+		visibility: visible;
+		transform: translateX(0);
+		transition: transform 0.26s var(--ease), visibility 0s;
+		box-shadow: var(--shadow-lg);
+	}
+
+	.frame[data-sidebar-collapsed="true"] .sidebar-col {
+		box-shadow: none;
+	}
+
+	.center-col {
+		grid-column: 1;
+	}
+
+	.mobile-menu {
+		display: grid;
+	}
+
+	.topbar {
+		height: var(--header-h);
+		padding: 10px 14px 0 10px;
+	}
+
+	.topbar-hero {
+		height: 56px;
+		padding: 10px 14px 0;
+	}
+
+	.topbar-title {
+		padding-left: 0;
+	}
+
+	.header-tabs {
+		padding-left: 38px;
+		gap: 20px;
+	}
+
+	.messages {
+		padding: 18px 18px 8px;
+	}
+
+	.hero {
+		padding: 24px 18px 6vh;
+	}
+
+	.welcome-title {
+		font-size: 26px;
+	}
+
+	.composer-seat {
+		padding: 0 14px 6px;
+	}
+
+	.composer {
+		border-radius: 24px;
+	}
+
+	.msg.user .bubble {
+		max-width: 86%;
+	}
+
+	.msg.agent .msg-body,
+	.md {
+		font-size: 14px;
+	}
+
+	.code-block pre {
+		font-size: 12px;
+	}
+
+	.modal-root {
+		padding: 12px;
+	}
+
+	.modal-dialog {
+		max-height: calc(100dvh - 24px);
+		border-radius: 16px;
+	}
+
+	.modal-header {
+		padding: 18px 16px 0;
+	}
+
+	.modal-footer {
+		padding: 14px 16px 16px;
+	}
+
+	.skills-body {
+		padding: 16px;
+	}
+
+	.trace-scroll {
+		padding: 16px;
+	}
+
+	.auth-card {
+		padding: 24px;
+	}
+
+	.queue-actions {
+		opacity: 1;
+	}
+}
+
+/* 640 以下：收紧输入卡控件，优先保住输入区域 */
+@media (max-width: 640px) {
+	.topbar {
+		padding-right: 10px;
+	}
+
+	.messages {
+		padding: 18px 14px 6px;
+	}
+
+	.welcome-heading {
+		gap: 8px;
+		margin-bottom: 20px;
+	}
+
+	.welcome-title {
+		font-size: 24px;
+	}
+
+	.welcome .composer-input {
+		min-height: 52px;
+	}
+
+	.composer-bar {
+		padding: 2px 8px 6px;
+	}
+
+	.composer-left {
+		flex: 0 1 auto;
+		gap: 8px;
+	}
+
+	.composer-right {
+		margin-left: auto;
+	}
+
+	.chip {
+		padding: 0 4px 0 8px;
+	}
+
+	.ws-label {
+		max-width: 90px;
+	}
+
+	.usage-pill-activity {
+		display: none;
+	}
+
+	.model-select {
+		max-width: 140px;
+	}
+
+	.bubble {
+		max-width: 90%;
+	}
+
+	.msg.user .bubble {
+		max-width: 92%;
+	}
+
+	.details-col {
+		width: 100vw;
+	}
+
+	.modal-title {
+		font-size: 17px;
+	}
+
+	.skills-preset-row {
+		align-items: flex-start;
+	}
+
+	.auth-card {
+		padding: 22px;
+	}
+
+	.auth-title {
+		font-size: 24px;
+	}
+
+	.toast {
+		bottom: 16px;
+	}
+}
+
+/* 触控设备：悬停才出现的操作直接展示 */
+@media (hover: none) {
+	.action,
+	.code-tool {
+		opacity: 1;
+	}
+
+	.session-actions {
+		opacity: 0.7;
+		pointer-events: auto;
+	}
+
+	.session-item .session-main {
+		padding-right: 66px;
+	}
+
+	.session-item .si-time,
+	.session-item .si-archived {
+		opacity: 0;
+	}
+
+	.queue-actions {
+		opacity: 1;
+	}
+}
+
+
+/* 工作目录选择器：窄屏把快捷位置折成横向条，列表占满剩余高度 */
+@media (max-width: 899px) {
+	.wsb-pathbar {
+		padding: 8px 16px 0 10px;
+	}
+
+	.wsb-error {
+		margin: 8px 16px 0;
+	}
+
+	.wsb-list-head {
+		padding: 8px 12px 6px 16px;
+	}
+
+	.wsb-selection {
+		padding: 10px 16px;
+	}
+}
+
+@media (max-width: 720px) {
+	.workspace-dialog {
+		height: min(82dvh, 640px);
+	}
+
+	.wsb-body {
+		flex-direction: column;
+	}
+
+	.wsb-places {
+		display: flex;
+		gap: 4px;
+		width: 100%;
+		padding: 8px 16px;
+		overflow-x: auto;
+		overflow-y: hidden;
+		border-right: 0;
+		border-bottom: 0.5px solid var(--line);
+		scrollbar-width: none;
+	}
+
+	.wsb-places::-webkit-scrollbar {
+		display: none;
+	}
+
+	.wsb-places-title {
+		display: none;
+	}
+
+	.wsb-place {
+		flex: none;
+		width: auto;
+		max-width: 180px;
+	}
+
+	.wsb-place-name {
+		flex: none;
+		max-width: 150px;
+	}
+
+	.wsb-list-head {
+		flex-wrap: wrap;
+	}
+
+	.wsb-list-title {
+		flex: 1 1 auto;
+	}
+
+	.wsb-new {
+		padding: 0 12px 8px 16px;
+	}
+
+	.wsb-selection {
+		padding: 8px 16px;
+	}
+
+	.wsb-selection-hint {
+		display: none;
+	}
+}

@@ -9,17 +9,23 @@
 export interface CommandSpec {
 	/** 不含斜杠。 */
 	readonly name: string;
-	/** 参数占位（仅展示），如 `[说明]`。 */
+	/** 参数占位（仅展示）；不写就不展示参数提示。 */
 	readonly args?: string;
 	readonly description: string;
 	/** 只在运行中可用（没有运行时不进菜单）。 */
 	readonly busyOnly?: boolean;
+	/** 额外匹配文本（逐技能项的技能名）：敲 `/cre` 也能命中 `/skill:create-skill`。 */
+	readonly search?: string;
+	/**
+	 * 不进菜单：提交时仍被 `parseCommand` 认成指令。
+	 * 目前只有 `/skill`：菜单里逐技能项（`/skill:<名字>`）才是入口，通用写法仍可手敲。
+	 */
+	readonly hidden?: boolean;
 }
 
 export const COMMANDS: readonly CommandSpec[] = [
 	{
 		name: "compact",
-		args: "[说明]",
 		description: "压缩上下文：把较早消息摘要掉，腾出窗口",
 	},
 	{
@@ -32,15 +38,37 @@ export const COMMANDS: readonly CommandSpec[] = [
 		busyOnly: true,
 	},
 	{
+		// 菜单里由逐技能项（`/skill:<名字>`）取代；`/skill 名字` 仍可手敲。
 		name: "skill",
-		args: ":<名字> [要求]",
 		description: "加载一个技能：把它的正文连同要求发给模型",
+		hidden: true,
 	},
 ];
 
-/** 菜单里展示的完整用法：`/compact [说明]`。 */
+/** 菜单里展示的用法：有参数占位时拼上，没有就只有指令名。 */
 export function usageOf(spec: CommandSpec): string {
 	return spec.args === undefined ? `/${spec.name}` : `/${spec.name} ${spec.args}`;
+}
+
+/** 一个会话可用的技能（形状对齐 `GET /api/conversations/:id/skills`）。 */
+export interface SkillOption {
+	readonly name: string;
+	readonly description: string;
+	readonly disableModelInvocation: boolean;
+}
+
+/**
+ * 逐技能的候选：`/skill:create-skill`。
+ *
+ * 块状技能（`disable-model-invocation: true`）也列——菜单本来就是手动加载的入口，
+ * 描述后标一笔「仅手动」，与系统提示里的可见性对齐。
+ */
+export function skillCommands(skills: readonly SkillOption[]): readonly CommandSpec[] {
+	return skills.map((skill) => ({
+		name: `skill:${skill.name}`,
+		description: skill.disableModelInvocation ? `${skill.description}（仅手动）` : skill.description,
+		search: skill.name,
+	}));
 }
 
 /**
@@ -54,24 +82,26 @@ export function slashQuery(text: string): string | undefined {
 	return /\s/.test(rest) ? undefined : rest;
 }
 
-/** 当前可用指令（`busyOnly` 的只在运行中出现）。 */
+/** 当前可用指令（`busyOnly` 的只在运行中出现；`hidden` 的不进菜单）。 */
 export function availableCommands(options: { busy: boolean }): readonly CommandSpec[] {
-	return COMMANDS.filter((spec) => spec.busyOnly !== true || options.busy);
+	return COMMANDS.filter(
+		(spec) => spec.hidden !== true && (spec.busyOnly !== true || options.busy),
+	);
 }
 
 /**
- * 按片段过滤：名字前缀命中排前，名字包含或描述命中排后。
- * 空片段返回全部（刚敲下 `/` 时列出所有可选项）。
+ * 按片段过滤：名字前缀命中排前（技能名也算前缀），名字包含/描述命中排后。
+ * 空片段按传入顺序列出全部（刚敲下 `/` 时就能看到通用指令与具体技能）。
  */
 export function matchCommands(query: string, list: readonly CommandSpec[] = COMMANDS): readonly CommandSpec[] {
 	const needle = query.toLowerCase();
-	if (needle.length === 0) return list;
 	const prefix: CommandSpec[] = [];
 	const other: CommandSpec[] = [];
 	for (const spec of list) {
 		const name = spec.name.toLowerCase();
-		if (name.startsWith(needle)) prefix.push(spec);
-		else if (name.includes(needle) || spec.description.includes(query)) other.push(spec);
+		const search = spec.search?.toLowerCase() ?? "";
+		if (name.startsWith(needle) || search.startsWith(needle)) prefix.push(spec);
+		else if (name.includes(needle) || search.includes(needle) || spec.description.includes(query)) other.push(spec);
 	}
 	return [...prefix, ...other];
 }

@@ -1,0 +1,150 @@
+/* ============================================================
+   Design tokens · 字体、色彩、尺寸、阴影
+   ------------------------------------------------------------
+   浅色是验收基准；深色是同一套 token 的中性派生。
+   强调色沿用参考实现中偏低饱和的蓝（#4176e6），
+   品牌字标与空状态品牌锁定使用 Instrument Serif 提供一点典雅感。
+   ============================================================ */
+
+@font-face {
+	font-family: "Inter";
+	font-style: normal;
+	font-weight: 300 600;
+	font-display: swap;
+	src: url("../../assets/fonts/inter-var.woff2") format("woff2");
+}
+
+@font-face {
+	font-family: "Instrument Serif";
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url("../../assets/fonts/instrument-serif.woff2") format("woff2");
+}
+
+@font-face {
+	font-family: "Instrument Serif";
+	font-style: italic;
+	font-weight: 400;
+	font-display: swap;
+	src: url("../../assets/fonts/instrument-serif-italic.woff2") format("woff2");
+}
+
+:root {
+	/* 表面 */
+	--bg: #ffffff;
+	--bg-side: #f9fafb;
+	--bg-detail: #fbfbfc;
+	--surface: #ffffff;
+	--surface-2: #f5f7fa;
+	--surface-3: #eef1f5;
+	--surface-hover: rgba(38, 49, 72, 0.05);
+
+	/* 文字 */
+	--ink: #0f1115;
+	--ink-2: #353638;
+	--ink-3: #61666b;
+	--ink-4: #81858c;
+	--ink-5: #a2a4a6;
+
+	/* 描边 */
+	--line: rgba(15, 17, 21, 0.08);
+	--line-strong: rgba(15, 17, 21, 0.15);
+	--line-soft: rgba(15, 17, 21, 0.045);
+
+	/* 强调与状态 */
+	--accent: #4176e6;
+	--accent-deep: #2f5fc9;
+	--accent-soft: #edf3fe;
+	--accent-line: #d3e2ff;
+	--gold: #b7802e;
+	--danger: #d92d20;
+	--danger-soft: #fef3f2;
+	--success: #12b76a;
+	--warn: #f79009;
+	--user-bubble: #edf3fe;
+	--user-ink: #0f1115;
+	/* 技能卡：靛紫一系，把"加载了一个技能"从灰调的工具流水里分开 */
+	--skill-bg: #f6f4ff;
+	--skill-line: #e4dffa;
+	--skill-hover: #efeafd;
+	--skill-ink: #6a5acd;
+
+	/* 阴影：0.5px 描边 + 很轻的弥散，对应参考实现的 elevation-soft */
+	--shadow-sm: 0 0.5px 2px rgba(15, 17, 21, 0.06);
+	--shadow-soft: 0 0 0 0.5px rgba(15, 17, 21, 0.1), 0 4px 16px rgba(15, 17, 21, 0.04),
+		0 0 24px rgba(15, 17, 21, 0.03);
+	--shadow-panel: 0 0 0 0.5px rgba(15, 17, 21, 0.1), 0 8px 24px rgba(15, 17, 21, 0.07),
+		0 0 32px rgba(15, 17, 21, 0.04);
+	--shadow-lg: 0 0 0 0.5px rgba(15, 17, 21, 0.1), 0 24px 64px rgba(15, 17, 21, 0.16);
+
+	/* 字体 */
+	/* 系统 UI 字体优先（与 dsh 同款栈）：Inter 在 12–13px 下 hinting 弱、显虚，
+	   系统字体（Segoe UI / SF Pro / PingFang）小字号锐利得多。Inter 仍是后备。 */
+	--font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC",
+		"Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+	--font-serif: "Instrument Serif", "Noto Serif SC", "Songti SC", "SimSun", "Source Han Serif SC",
+		Georgia, serif;
+	--font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, "Liberation Mono", Menlo,
+		monospace;
+
+	/* 尺寸 */
+	--sidebar-w: 280px;
+	--sidebar-rail-w: 64px;
+	--details-w: 360px;
+	/* 与 dsh 同构：对话列 = 中栏 64%，最少 680、最多 920；输入卡再宽 32px。 */
+	--chat-max: clamp(680px, 64cqw, 920px);
+	--composer-max: calc(var(--chat-max) + 32px);
+	--header-h: 76px;
+
+	/* 动效 */
+	--ease: cubic-bezier(0.4, 0, 0.2, 1);
+	--transition: 0.15s;
+
+	color-scheme: light;
+}
+
+html[data-theme="dark"] {
+	--bg: #151517;
+	--bg-side: #1b1b1c;
+	--bg-detail: #18181a;
+	--surface: #232324;
+	--surface-2: #2a2a2c;
+	--surface-3: #353638;
+	--surface-hover: rgba(255, 255, 255, 0.06);
+
+	--ink: #f9fafb;
+	--ink-2: #e1e5ee;
+	--ink-3: #adb2b8;
+	--ink-4: #81858c;
+	--ink-5: #61666b;
+
+	--line: rgba(255, 255, 255, 0.09);
+	--line-strong: rgba(255, 255, 255, 0.15);
+	--line-soft: rgba(255, 255, 255, 0.05);
+
+	--accent: #7aaaff;
+	--accent-deep: #a9c6ff;
+	--accent-soft: #1f2b40;
+	--accent-line: #34415b;
+	--gold: #e3b56f;
+	--danger: #f97066;
+	--danger-soft: #351e1c;
+	--success: #4ed17e;
+	--warn: #f7ad31;
+	--user-bubble: #22314a;
+	--skill-bg: #241f33;
+	--skill-line: #3a3153;
+	--skill-hover: #2e2742;
+	--skill-ink: #a99bf5;
+	--user-ink: #f9fafb;
+
+	--shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+	--shadow-soft: 0 0 0 0.5px rgba(255, 255, 255, 0.09), 0 4px 16px rgba(0, 0, 0, 0.26),
+		0 0 24px rgba(0, 0, 0, 0.18);
+	--shadow-panel: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.38),
+		0 0 32px rgba(0, 0, 0, 0.28);
+	--shadow-lg: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 24px 64px rgba(0, 0, 0, 0.62);
+
+	color-scheme: dark;
+}

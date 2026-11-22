@@ -38,6 +38,8 @@ export interface StellaConfig {
 	readonly workspaceDir: string;
 	/** 技能目录：每个子目录放一个 `SKILL.md`。 */
 	readonly skillsDir: string;
+	/** 内置技能目录（随代码发布，只读）：与 `skillsDir` 合并扫描，重名时内置优先。 */
+	readonly builtinSkillsDir: string;
 	/** 默认模型原始写法（provider/modelId）。 */
 	readonly defaultModelSpec: string;
 	/** 模型请求的 provider attribution URL（identity）；不配用本地默认值。 */
@@ -83,6 +85,12 @@ export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_TRUSTED_PROXIES = ["127.0.0.1", "::1"] as const;
 /** 前端构建产物默认位置（相对进程 cwd；`npm start` 的 cwd 是 server/）。 */
 export const DEFAULT_WEB_DIST = "../web/dist";
+/**
+ * 内置技能目录默认位置：仓库根的 `skills/`。相对本模块解析（`server/src/` 与 `server/dist/`
+ * 都在 `server/` 下一层，`../../skills` 两者都指回仓库根），因此不随进程 cwd 变
+ * （从仓库根直接 `node server/dist/main.js` 也找得到）。
+ */
+export const DEFAULT_BUILTIN_SKILLS_DIR = resolve(import.meta.dirname, "../../skills");
 
 /** provider → 环境变量映射表（与 .env.example 一致）。 */
 export const PROVIDER_ENV_VARS: Readonly<Record<string, string>> = {
@@ -153,6 +161,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): StellaConfig {
 		configPath: resolve(dataDir, "stella.config.json"),
 		workspaceDir: resolve(dataDir, "workspace"),
 		skillsDir: resolve(dataDir, "skills"),
+		builtinSkillsDir: resolve(env.STELLA_BUILTIN_SKILLS_DIR?.trim() || DEFAULT_BUILTIN_SKILLS_DIR),
 		defaultModelSpec: spec,
 		attributionUrl: env.STELLA_ATTRIBUTION_URL?.trim() || "http://localhost",
 		trustedProxies: trustedProxies.length > 0 ? trustedProxies : DEFAULT_TRUSTED_PROXIES,

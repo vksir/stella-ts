@@ -78,13 +78,29 @@ describe("ThinkingBlock 静态标记", () => {
 		expect(markup).toContain('<span class="thinking-status">思考中</span>');
 	});
 
-	it("类名齐全：thinking-head / -label / -status / -chev / -body", () => {
+	it("类名齐全：thinking-head / -label / -preview / -chev / -body（已落定不显示字数）", () => {
 		const markup = html("想了 5 个字。");
 		expect(markup).toContain('<summary class="thinking-head">');
 		expect(markup).toContain('<span class="thinking-label">思考</span>');
-		expect(markup).toContain('<span class="thinking-status">8 字</span>');
+		expect(markup).toContain('<span class="thinking-preview">想了 5 个字。</span>');
 		expect(markup).toContain('<span class="thinking-chev">');
 		expect(markup).toContain('<div class="thinking-body">想了 5 个字。</div>');
+		// 思考框不显示字数：状态槽只留给流式中的「思考中」
+		expect(markup).not.toContain("thinking-status");
+		expect(markup).not.toContain(" 字</span>");
+	});
+
+	it("折叠态在摘要里显示第一行思考文本，而不是只有字数", () => {
+		const thinking = "\n先确认问题。\n再给出证明。\n";
+		const markup = html(thinking);
+		expect(markup).toContain('<span class="thinking-preview">先确认问题。</span>');
+		expect(markup).not.toContain('<span class="thinking-preview">再给出证明。</span>');
+	});
+
+	it("流式态仍然自动展开，正文直接可见", () => {
+		const markup = html("正在推理。", true);
+		expect(markup).toContain('<details class="thinking" open="">');
+		expect(markup).toContain('<div class="thinking-body">正在推理。</div>');
 	});
 
 	it("空思考返回空字符串", () => {

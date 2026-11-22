@@ -18,7 +18,9 @@
 		"typecheck": "npm run typecheck --workspaces --if-present",
 		"test:server": "npm run test --workspace @stella/server",
 		"test:web": "npm run test --workspace @stella/web",
-		"token:gen": "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64url'))\""
+		"token:gen": "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64url'))\"",
+		"test:e2e": "node web/e2e/thinking.e2e.mjs",
+		"test:e2e:context": "node web/e2e/context.e2e.mjs"
 	},
 	"devDependencies": {
 		"concurrently": "^9.1.0"

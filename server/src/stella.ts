@@ -29,10 +29,12 @@ import { dirname } from "node:path";
 import { parseModelSpec, type StellaConfig } from "./config.js";
 import { ConversationMeta, initialConversationMeta } from "./conversations.js";
 import { StellaGuard } from "./guard.js";
+import { createCodemodeHints } from "./extensions/codemode-hints.js";
 import { StellaPersona } from "./extensions/persona.js";
 import { StellaSkills, SkillsStore } from "./extensions/skills/index.js";
 import { StellaSettingsStore } from "./settings.js";
 import { StellaSubagent } from "./extensions/subagent.js";
+import { StellaWorkspace } from "./extensions/workspace.js";
 import {
 	createModels,
 	discoverProviders,
@@ -114,8 +116,9 @@ export async function createStella(
 	settingsStore.load();
 
 	const registry = createRegistry();
-	registry.install(await codingExtension()); // read / write / edit / bash（read 带图片）
-	registry.install(StellaPersona); // 万用日常型人设 section
+	const coding = await codingExtension();
+	registry.install(coding); // read / write / edit / bash（read 带图片）
+	registry.install(StellaPersona); // 万用日常型人设 section（提示词第一段）
 	registry.install(StellaSkills); // 系统提示里的技能索引（正文由 read 按需读取）
 	registry.install(StellaGuard); // 毁灭性命令兜底
 	registry.install(
@@ -123,7 +126,12 @@ export async function createStella(
 			sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }),
 		}),
 	);
+	// code mode 与 pi 的 codemode.mode="on" 对齐：工具照常声明，描述末尾加一行调用提示，
+	// 不再输出 pi-durable 的 <codemode> 段（那段会把描述与声明再印一遍）。
+	registry.install(createCodemodeHints(coding.tools ?? []));
 	registry.install(StellaSubagent); // 前台子代理
+	// 工作目录（`<cwd>`）装在最后：section 按扩展装载顺序渲染，与 pi 一致放在提示词末尾。
+	registry.install(StellaWorkspace);
 
 	const models: MutableModels = createModels();
 	let faux: ReturnType<typeof installFauxProvider> | undefined;
@@ -167,8 +175,8 @@ export async function createStella(
 	}
 	await mkdir(config.workspaceDir, { recursive: true }); // 默认工作区
 	settingsStore.startWatching(); // 目录已存在，首次启动也能监听配置文件
-	const skillsStore = new SkillsStore(config.skillsDir);
-	await skillsStore.start(); // 建技能目录、扫描一次、监听变化（只影响新会话）
+	const skillsStore = new SkillsStore(config.builtinSkillsDir, config.skillsDir);
+	await skillsStore.start(); // 建用户技能目录、扫描（内置 + 用户）、监听变化（只影响新会话）
 
 	const storage = config.faux ? new MemoryStorage() : await openNodeSqliteStorage(config.sqlitePath);
 	const harness = await Harness.open(

@@ -8,18 +8,19 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
-import { createApp, expandSkillMessage } from "../src/api.js";
+import { SKILL_ENTRY_KIND, createApp, expandSkillMessage } from "../src/api.js";
 import { ConversationMeta } from "../src/conversations.js";
 import { loadConfig } from "../src/config.js";
 import {
 	parseFrontmatter,
 	renderSkillsCatalog,
+	scanSkillRoots,
 	scanSkills,
 	SkillSnapshot,
 } from "../src/extensions/skills/index.js";
@@ -97,6 +98,28 @@ description: |
 		const scan = scanSkills(dir);
 		expect(scan.skills.find((skill) => skill.name === "same")?.description).toBe("先到");
 		expect(scan.skills.find((skill) => skill.name === "hidden")?.disableModelInvocation).toBe(true);
+		expect(scan.duplicates).toEqual([
+			{
+				name: "same",
+				keptPath: join(dir, "a-first", "SKILL.md"),
+				skippedPath: join(dir, "b-second", "SKILL.md"),
+			},
+		]);
+	});
+
+	it("跨技能根不重名：先扫到的保留，后来者进诊断；不存在的根静默跳过", async () => {
+		const builtin = join(dir, "builtin");
+		const user = join(dir, "user");
+		await writeSkill(builtin, "alpha", "name: alpha\ndescription: 内置的");
+		await writeSkill(user, "alpha", "name: alpha\ndescription: 用户写的");
+		await writeSkill(user, "beta", "name: beta\ndescription: 只在用户目录");
+
+		const scan = scanSkillRoots([builtin, user, join(dir, "missing")]);
+		expect(scan.skills.map((skill) => skill.name).sort()).toEqual(["alpha", "beta"]);
+		expect(scan.skills.find((skill) => skill.name === "alpha")?.description).toBe("内置的");
+		expect(scan.duplicates.map((duplicate) => duplicate.name)).toEqual(["alpha"]);
+		expect(scan.diagnostics.some((item) => item.message.includes("重名"))).toBe(true);
+		expect(scan.diagnostics.some((item) => item.message.includes("无法读取目录"))).toBe(false);
 	});
 
 	it("渲染索引：只放名字/描述/路径，转义 XML，隐藏技能不进提示", async () => {
@@ -121,7 +144,12 @@ describe("技能与预设、会话快照", () => {
 		dataDir = await mkdtemp(join(tmpdir(), "stella-test-"));
 		await writeSkill(join(dataDir, "skills"), "alpha", "name: alpha\ndescription: 阿尔法");
 		await writeSkill(join(dataDir, "skills"), "beta", "name: beta\ndescription: 贝塔");
-		const config = loadConfig({ STELLA_FAUX: "1", STELLA_DATA_DIR: dataDir });
+		const config = loadConfig({
+			STELLA_FAUX: "1",
+			STELLA_DATA_DIR: dataDir,
+			// 隔离随代码发布的内置技能，让每个用例的技能清单可控。
+			STELLA_BUILTIN_SKILLS_DIR: join(dataDir, "builtin-skills"),
+		});
 		stella = await createStella(config, {});
 		stella.faux?.setResponses([fauxAssistantMessage("收到。")]);
 	});
@@ -153,6 +181,36 @@ describe("技能与预设、会话快照", () => {
 		};
 		expect(body.dir).toBe(join(dataDir, "skills"));
 		expect(body.skills.map((skill) => skill.name).sort()).toEqual(["alpha", "beta"]);
+	});
+
+	it("GET /api/conversations/:id/skills 返回本会话快照（含仅手动技能）；未知会话 404", async () => {
+		await writeSkill(
+			join(dataDir, "skills"),
+			"hidden",
+			"name: hidden\ndescription: 只手动\ndisable-model-invocation: true",
+		);
+		stella.skills.reload();
+		const id = await createConversation("standard");
+
+		const app = createApp(stella);
+		const response = await app.request(`/api/conversations/${id}/skills`);
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as {
+			skills: { name: string; description: string; disableModelInvocation: boolean }[];
+		};
+		// 快照里也包含不进系统提示的技能：菜单是手动加载的入口。
+		expect(body.skills.map((skill) => skill.name).sort()).toEqual(["alpha", "beta", "hidden"]);
+		expect(body.skills.find((skill) => skill.name === "hidden")?.disableModelInvocation).toBe(true);
+
+		// 只读快照，不随目录变化：后加的技能不会出现在老会话里。
+		await writeSkill(join(dataDir, "skills"), "late", "name: late\ndescription: 后来者");
+		stella.skills.reload();
+		const again = (await (await app.request(`/api/conversations/${id}/skills`)).json()) as {
+			skills: { name: string }[];
+		};
+		expect(again.skills.map((skill) => skill.name)).not.toContain("late");
+
+		expect((await app.request("/api/conversations/99999/skills")).status).toBe(404);
 	});
 
 	it("skills 为 null：创建会话时全部技能进入快照，并自动带上 stella-skills 扩展", async () => {
@@ -205,6 +263,49 @@ describe("技能与预设、会话快照", () => {
 		expect(newSnapshot?.catalog).toContain("gamma");
 	});
 
+	it("复用空白会话与首条消息都会重定格技能快照；已开始的会话拒绝复用", async () => {
+		const app = createApp(stella);
+		const blankId = await createConversation("standard");
+		const messageId = await createConversation("standard");
+
+		// 两条空白都创建于 late 技能加入之前：快照里还没有它。
+		await writeSkill(join(dataDir, "skills"), "late", "name: late\ndescription: 后来者");
+		stella.skills.reload();
+		for (const id of [blankId, messageId]) {
+			const stale = (await (
+				await app.request(`/api/conversations/${id}/skills`)
+			).json()) as { skills: { name: string }[] };
+			expect(stale.skills.map((skill) => skill.name)).not.toContain("late");
+		}
+
+		// 复用空白：服务端按当前目录重新定格技能快照。
+		const reused = await app.request(`/api/conversations/${blankId}/reuse`, { method: "POST" });
+		expect(reused.status).toBe(200);
+		expect(((await reused.json()) as { ok: boolean }).ok).toBe(true);
+		const refreshed = (await (
+			await app.request(`/api/conversations/${blankId}/skills`)
+		).json()) as { skills: { name: string }[] };
+		expect(refreshed.skills.map((skill) => skill.name)).toContain("late");
+		const snapshot = await stella.harness.snapshot(SkillSnapshot, blankId, BACKGROUND_CONTEXT);
+		expect(snapshot?.catalog).toContain("<name>late</name>");
+
+		// 未经过 /reuse 的空白：首条消息在同一 commit 里补定格，模型第一轮就能看到 late。
+		stella.faux?.setResponses([fauxAssistantMessage("收到。")]);
+		const posted = await app.request(`/api/conversations/${messageId}/messages`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: "你好" }),
+		});
+		expect(posted.status).toBe(202);
+		const messageSnapshot = await stella.harness.snapshot(SkillSnapshot, messageId, BACKGROUND_CONTEXT);
+		expect(messageSnapshot?.catalog).toContain("<name>late</name>");
+		await (await stella.harness.conversation(messageId, BACKGROUND_CONTEXT))?.waitForIdle(BACKGROUND_CONTEXT);
+
+		// 已有标题的会话不是空白，拒绝复用；未知会话 404。
+		expect((await app.request(`/api/conversations/${messageId}/reuse`, { method: "POST" })).status).toBe(409);
+		expect((await app.request("/api/conversations/99999/reuse", { method: "POST" })).status).toBe(404);
+	});
+
 	it("隐藏技能可经 /skill 手动加载；文件被删后报「读不到」", async () => {
 		await writeSkill(
 			join(dataDir, "skills"),
@@ -225,7 +326,7 @@ describe("技能与预设、会话快照", () => {
 		expect(gone).toEqual({ error: "unreadable" });
 	});
 
-	it("extensions 为空数组时，选了技能也会自动带上 stella-skills", async () => {
+	it("extensions 为空数组时，选了技能会自动带上 stella-skills，工作目录段也照旧补上", async () => {
 		const app = createApp(stella);
 		await writeFile(
 			join(dataDir, "stella.config.json"),
@@ -237,7 +338,7 @@ describe("技能与预设、会话快照", () => {
 		const id = await createConversation("bare");
 		const conversation = await stella.harness.conversation(id, BACKGROUND_CONTEXT);
 		const agent = await conversation!.agent(BACKGROUND_CONTEXT);
-		expect(agent.extensions.map((extension) => extension.name)).toEqual(["stella-skills"]);
+		expect(agent.extensions.map((extension) => extension.name)).toEqual(["stella-skills", "stella-workspace"]);
 	});
 
 	it("写回只改 skills，保留其他预设、字段与内置预设的完整定义", async () => {
@@ -361,5 +462,149 @@ describe("技能与预设、会话快照", () => {
 			body: JSON.stringify({ skills: "alpha" }),
 		});
 		expect(bad.status).toBe(400);
+	});
+});
+
+describe("内置技能目录", () => {
+	let stella: Stella;
+	let dataDir: string;
+
+	beforeEach(async () => {
+		dataDir = await mkdtemp(join(tmpdir(), "stella-test-"));
+		// 不覆盖 STELLA_BUILTIN_SKILLS_DIR：读随仓库发布的 skills。
+		const config = loadConfig({ STELLA_FAUX: "1", STELLA_DATA_DIR: dataDir });
+		stella = await createStella(config, {});
+	});
+
+	afterEach(async () => {
+		await stella.close();
+		await rm(dataDir, { recursive: true, force: true });
+	});
+
+	async function createConversation(): Promise<ConversationId> {
+		const app = createApp(stella);
+		const response = await app.request("/api/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ preset: "standard" }),
+		});
+		expect(response.status).toBe(201);
+		return ((await response.json()) as { id: ConversationId }).id;
+	}
+
+	it("/skill 提交写成 stella.skill 条目：气泡只留要求，正文进条目载荷", async () => {
+		const app = createApp(stella);
+		const id = await createConversation();
+		const posted = await app.request(`/api/conversations/${id}/messages`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: "总结下这条视频", skill: "bilibili" }),
+		});
+		expect(posted.status).toBe(202);
+
+		const deadline = Date.now() + 10_000;
+		let entry: { kind: string; data?: unknown; model?: readonly { role: string; content: unknown }[] } | undefined;
+		while (Date.now() < deadline) {
+			const page = (await (
+				await app.request(`/api/conversations/${id}/entries?before=999999`)
+			).json()) as { entries: readonly { kind: string; data?: unknown; model?: readonly { role: string; content: unknown }[] }[] };
+			entry = page.entries.find((item) => item.kind === SKILL_ENTRY_KIND);
+			if (entry !== undefined) break;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		if (entry === undefined) throw new Error("没有写入技能条目");
+
+		const data = entry.data as { name?: string; request?: string; body?: string };
+		expect(data.name).toBe("bilibili");
+		expect(data.request).toBe("总结下这条视频");
+		// 正文非空即可：内容怎么写是技能自己的事。
+		expect((data.body ?? "").length).toBeGreaterThan(0);
+		// 模型看到的仍是技能正文 + 要求（条目名字只影响前端展示）。
+		const message = entry.model?.[0];
+		expect(message?.role).toBe("user");
+		expect(String(message?.content)).toContain('<skill name="bilibili"');
+		expect(String(message?.content)).toContain("总结下这条视频");
+	});
+
+	it("GET /api/skills 同时返回用户目录与内置目录", async () => {
+		const app = createApp(stella);
+		const body = (await (await app.request("/api/skills")).json()) as {
+			dir: string;
+			builtinDir: string;
+			skills: { name: string }[];
+		};
+		expect(body.dir).toBe(join(dataDir, "skills"));
+		expect(body.builtinDir).toBe(stella.config.builtinSkillsDir);
+		expect(body.skills.map((skill) => skill.name)).toContain("create-skill");
+	});
+});
+
+describe("技能重名：不允许，创建会话时警告", () => {
+	let stella: Stella;
+	let dataDir: string;
+	let builtinDir: string;
+	let userDir: string;
+
+	beforeEach(async () => {
+		dataDir = await mkdtemp(join(tmpdir(), "stella-test-"));
+		builtinDir = join(dataDir, "builtin-skills");
+		userDir = join(dataDir, "skills");
+		await writeSkill(builtinDir, "shared", "name: shared\ndescription: 内置那份");
+		await writeSkill(userDir, "shared", "name: shared\ndescription: 用户那份");
+		const config = loadConfig({
+			STELLA_FAUX: "1",
+			STELLA_DATA_DIR: dataDir,
+			STELLA_BUILTIN_SKILLS_DIR: builtinDir,
+		});
+		stella = await createStella(config, {});
+	});
+
+	afterEach(async () => {
+		await stella.close();
+		await rm(dataDir, { recursive: true, force: true });
+	});
+
+	it("保留内置那份，用户那份只进诊断", async () => {
+		const app = createApp(stella);
+		const body = (await (await app.request("/api/skills")).json()) as {
+			skills: { name: string; description: string }[];
+			diagnostics: { message: string; path: string }[];
+		};
+		expect(body.skills.filter((skill) => skill.name === "shared")).toHaveLength(1);
+		expect(body.skills.find((skill) => skill.name === "shared")?.description).toBe("内置那份");
+		expect(body.diagnostics.some((item) => item.message.includes("重名"))).toBe(true);
+		expect(stella.skills.duplicates).toEqual([
+			{
+				name: "shared",
+				keptPath: join(builtinDir, "shared", "SKILL.md"),
+				skippedPath: join(userDir, "shared", "SKILL.md"),
+			},
+		]);
+	});
+
+	it("创建会话时警告一次：两份路径都在提示里，快照只用保留的那份", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const app = createApp(stella);
+			const response = await app.request("/api/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ preset: "standard" }),
+			});
+			expect(response.status).toBe(201);
+			const id = ((await response.json()) as { id: ConversationId }).id;
+
+			const message = warn.mock.calls.map((call) => call.join(" ")).find((line) => line.includes("技能重名"));
+			expect(message).toBeDefined();
+			expect(message).toContain("shared");
+			expect(message).toContain(join(builtinDir, "shared", "SKILL.md"));
+			expect(message).toContain(join(userDir, "shared", "SKILL.md"));
+
+			const snapshot = await stella.harness.snapshot(SkillSnapshot, id, BACKGROUND_CONTEXT);
+			expect(snapshot?.catalog).toContain("内置那份");
+			expect(snapshot?.catalog).not.toContain("用户那份");
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });

@@ -3,8 +3,9 @@
  * 流式期间只有 streaming 节点重渲；历史节点 DOM 纹丝不动。
  * Seat 外层 key 带会话 id 前缀：切换会话强制 remount（内容不同源）。
  *
- * 外观采用 Aria 的消息语言：助手带头像与衬线名字，用户是暖沙气泡；
- * 「状态行」的折叠语义保留（GLOSSARY），只是换成了消息头上的状态与箭头。
+ * 外观采用 dsh 风格的消息语言：助手无头像，用户是浅蓝气泡。
+ * 消息底部一条常显操作行（GLOSSARY「状态行」），骨架照 dsh：复制只有图标，
+ * token 是「图标 + 用量」，时间在用户消息开头 / 助手消息末尾。
  */
 
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -12,20 +13,21 @@ import { failureCardText, store, type FlowNode, type ToolCard } from "../store/a
 import { useApp, useFlowKeys, useNode } from "./hooks";
 import { IncrementalMarkdown } from "../markdown/incremental";
 import { MarkdownBlocks } from "../markdown/view";
+import { copyText } from "../platform";
 import {
 	CheckCircleIcon,
-	ChevronDownIcon,
 	ChevronRightIcon,
 	CheckIcon,
 	CopyIcon,
 	InfoIcon,
 	MinusCircleIcon,
 	PendingIcon,
-	QuoteIcon,
 	SpinnerIcon,
+	TokenIcon,
 	XCircleIcon,
 } from "./icons";
-import { initialOf, presetOf, tintFor } from "./preset";
+import { SkillCard } from "./skill-block";
+import { firstNonEmptyLine } from "./format";
 
 function Seat({ nodeKey }: { nodeKey: string }): ReactNode {
 	const node = useNode(nodeKey);
@@ -80,6 +82,13 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 	switch (node.type) {
 		case "user":
 			return <UserNode text={node.text} reveal={node.reveal} timestamp={node.timestamp} />;
+		// 技能卡属于 agent 侧的流水（和思考块 / 工具卡同一条视觉线），不是用户消息的前缀。
+		case "skill":
+			return (
+				<div className="flow-item tool-only" data-part="skill">
+					<SkillCard name={node.name} body={node.body} />
+				</div>
+			);
 		case "assistant":
 			return (
 				<AssistantNode
@@ -87,10 +96,10 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 					thinking={node.thinking}
 					calls={node.calls}
 					reveal={node.reveal}
-					durationMs={node.durationMs}
 					timestamp={node.timestamp}
 					tokens={node.tokens}
 					aborted={node.aborted}
+					finale={node.finale}
 				/>
 			);
 		case "assistant-error":
@@ -140,14 +149,18 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 	}
 }
 
-/** 消息时间：HH:mm（同一天）或 M/D HH:mm。 */
+/** 消息时间（参考 dsh）：同一天 `HH:mm`；今年更早 `M月D日 HH:mm`；往年带年份。 */
 function formatStamp(ts?: number): string {
 	if (ts === undefined || ts <= 0) return "";
 	const d = new Date(ts);
 	const now = new Date();
-	const sameDay = d.toDateString() === now.toDateString();
-	const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-	return sameDay ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+	const pad2 = (n: number): string => String(n).padStart(2, "0");
+	const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+	const sameDay =
+		d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+	if (sameDay) return hm;
+	const date = `${d.getMonth() + 1}月${d.getDate()}日`;
+	return d.getFullYear() === now.getFullYear() ? `${date} ${hm}` : `${d.getFullYear()}年${date} ${hm}`;
 }
 
 /** token 用量：1.2K / 11.8K / 1.2M。 */
@@ -157,20 +170,21 @@ function formatTokenCount(value: number): string {
 	return `${(value / 1_000_000).toFixed(2)}M`;
 }
 
-function useAgentIdentity(): { name: string; tint: ReturnType<typeof tintFor> } {
-	const app = useApp();
-	const current = app.conversations.find((conversation) => conversation.id === app.conversationId);
-	const preset = presetOf(app, current?.preset ?? app.preset);
-	return { name: preset?.name ?? "Stella", tint: tintFor(preset?.id) };
-}
+// —— 用户消息：右对齐浅蓝气泡 + 操作行 ——
 
-// —— 用户消息：右对齐暖沙气泡 + 操作行 ——
-
-function UserNode({ text, reveal, timestamp }: { text: string; reveal: boolean; timestamp?: number }): ReactNode {
+function UserNode({
+	text,
+	reveal,
+	timestamp,
+}: {
+	text: string;
+	reveal: boolean;
+	timestamp?: number;
+}): ReactNode {
 	return (
 		<div className="flow-item msg user" data-reveal={reveal ? undefined : "hover"}>
 			<div className="bubble">{text}</div>
-			<MessageActions text={text} timestamp={timestamp} />
+			<MessageActions text={text} timestamp={timestamp} clock="start" />
 		</div>
 	);
 }
@@ -194,7 +208,8 @@ export function ThinkingBlock({ thinking, streaming = false }: { thinking: strin
 		<details className="thinking" open={streaming ? true : undefined}>
 			<summary className="thinking-head">
 				<span className="thinking-label">思考</span>
-				<span className="thinking-status">{streaming ? "思考中" : `${thinking.length} 字`}</span>
+				<span className="thinking-preview">{firstNonEmptyLine(thinking)}</span>
+				{streaming && <span className="thinking-status">思考中</span>}
 				<span className="thinking-chev">
 					<ChevronRightIcon width={12} height={12} />
 				</span>
@@ -206,40 +221,33 @@ export function ThinkingBlock({ thinking, streaming = false }: { thinking: strin
 	);
 }
 
-// —— 助手消息：头像 + 衬线名字 + 折叠状态 + 思考/markdown/工具 + 操作行 ——
+// —— 助手消息：思考/markdown/工具 + 悬停操作行 ——
 
-function AssistantNode({
+export function AssistantNode({
 	text,
 	thinking,
 	calls,
 	reveal,
-	durationMs,
 	timestamp,
 	tokens,
 	aborted,
+	finale,
 }: {
 	text: string;
 	thinking?: string;
 	calls: ToolCard[];
 	reveal: boolean;
-	durationMs?: number;
 	timestamp?: number;
 	tokens?: number;
 	aborted?: boolean;
+	finale?: boolean;
 }): ReactNode {
 	const parser = useRef<IncrementalMarkdown | null>(null);
 	if (parser.current === null) parser.current = new IncrementalMarkdown();
 	const blocks = useMemo(() => parser.current?.settle(text) ?? { blocks: [], frozenEnd: 0 }, [text]);
-	const [collapsed, setCollapsed] = useState(false);
-	const { name, tint } = useAgentIdentity();
-	const statusText = aborted
-		? "已中断"
-		: durationMs === undefined
-			? "已完成"
-			: `已完成 · ${Math.max(1, Math.round(durationMs / 1000))} 秒`;
 
-	// 只有工具调用、没有正文的 assistant 条目：不重复一条「回答」头，直接贴工具卡。
-	// 工具卡自己有状态与折叠；下一条正文回答再出状态行。
+	// 只有工具调用、没有正文的 assistant 条目：直接贴工具卡，不另起一条消息框架。
+	// 工具卡自己有状态与折叠；下一条正文回答再出悬停行。
 	if (text.length === 0 && calls.length > 0) {
 		return (
 			<div className="flow-item tool-only" data-part="response">
@@ -254,43 +262,26 @@ function AssistantNode({
 	}
 
 	return (
-		<div className="flow-item msg agent" data-part="response" data-reveal={reveal ? undefined : "hover"}>
-			<div className={`avatar tint-${tint}`} aria-hidden="true">
-				{initialOf(name)}
-			</div>
+		<div
+			className="flow-item msg agent"
+			data-part="response"
+			data-reveal={reveal ? undefined : "hover"}
+			data-finale={finale ? "true" : undefined}
+		>
 			<div className="msg-main">
-				<div className="msg-head">
-					<button
-						type="button"
-						className="msg-id"
-						aria-expanded={!collapsed}
-						title={collapsed ? "展开回答" : "收起回答"}
-						onClick={() => setCollapsed(!collapsed)}
-					>
-						<span className="msg-name">{name}</span>
-						<span className="msg-role">回答</span>
-						<span className={`msg-status${aborted ? " is-aborted" : ""}`}>{statusText}</span>
-						<span className="msg-chev">
-							<ChevronDownIcon width={12} height={12} />
-						</span>
-					</button>
-					<span className="msg-time">{formatStamp(timestamp)}</span>
+				<div className="msg-body">
+					<ThinkingBlock thinking={thinking} />
+					{text.length > 0 && <MarkdownBlocks blocks={blocks.blocks} />}
+					{calls.length > 0 && (
+						<div className="tool-stack">
+							{calls.map((card, index) => (
+								<ToolRow key={`${card.name}:${index}`} card={card} />
+							))}
+						</div>
+					)}
+					{text.length === 0 && calls.length === 0 && <span className="flow-placeholder">（无文本内容）</span>}
 				</div>
-				{!collapsed && (
-					<div className="msg-body">
-						<ThinkingBlock thinking={thinking} />
-						{text.length > 0 && <MarkdownBlocks blocks={blocks.blocks} />}
-						{calls.length > 0 && (
-							<div className="tool-stack">
-								{calls.map((card, index) => (
-									<ToolRow key={`${card.name}:${index}`} card={card} />
-								))}
-							</div>
-						)}
-						{text.length === 0 && calls.length === 0 && <span className="flow-placeholder">（无文本内容）</span>}
-					</div>
-				)}
-				<MessageActions text={text} tokens={tokens} />
+				<MessageActions text={text} timestamp={timestamp} tokens={tokens} aborted={aborted} clock="end" />
 			</div>
 		</div>
 	);
@@ -298,27 +289,19 @@ function AssistantNode({
 
 // —— 流式节点：增量 append（冻结块缓存 + rAF 上游已合帧） ——
 
-function StreamingNode({ text, thinking }: { text: string; thinking?: string }): ReactNode {
+export function StreamingNode({ text, thinking }: { text: string; thinking?: string }): ReactNode {
 	const parser = useRef<IncrementalMarkdown | null>(null);
 	if (parser.current === null) parser.current = new IncrementalMarkdown();
 	const blocks = useMemo(() => parser.current?.append(text) ?? { blocks: [], frozenEnd: 0 }, [text]);
-	const { name, tint } = useAgentIdentity();
 	const elapsed = useElapsedSeconds();
 	// 只有思考、还没出正文时，状态行说「正在思考」而不是「正在回答」。
 	const statusBase = text.length > 0 ? "正在回答" : "正在思考";
 	return (
 		<div className="flow-item msg agent" data-part="response">
-			<div className={`avatar tint-${tint}`} aria-hidden="true">
-				{initialOf(name)}
-			</div>
 			<div className="msg-main">
 				<div className="msg-head">
-					<span className="msg-id static">
-						<span className="msg-name">{name}</span>
-						<span className="msg-role">回答</span>
-						<span className="msg-status live">
-							{elapsed === undefined ? statusBase : `${statusBase} · ${elapsed} 秒`}
-						</span>
+					<span className="msg-status live">
+						{elapsed === undefined ? statusBase : `${statusBase} · ${elapsed} 秒`}
 					</span>
 				</div>
 				<div className="msg-body">
@@ -330,46 +313,35 @@ function StreamingNode({ text, thinking }: { text: string; thinking?: string }):
 	);
 }
 
-// —— 操作行（引用 / 复制） ——
+// —— 操作行（对齐 dsh：复制只有一个图标；token 是图标 + 用量，不是代码 chip）——
+// 用户消息把时间放前面，助手消息放末尾；中断标记跟在 token 位置。
 
 function MessageActions({
 	text,
 	timestamp,
 	tokens,
+	aborted,
+	clock,
 }: {
 	text: string;
 	timestamp?: number;
 	tokens?: number;
+	aborted?: boolean;
+	clock: "start" | "end";
 }): ReactNode | null {
 	const [copied, setCopied] = useState(false);
 	const stamp = formatStamp(timestamp);
-	if (text.length === 0 && stamp.length === 0) return null;
-	return (
-		<div className="msg-actions">
-			{stamp.length > 0 && <span className="msg-stamp">{stamp}</span>}
-			{tokens !== undefined && tokens > 0 && (
-				<span className="msg-tokens" title="本条回答的 token 用量">
-					{`${formatTokenCount(tokens)} tok`}
-				</span>
-			)}
-			<button
-				type="button"
-				className="action"
-				title="引用到输入框"
-				aria-label="引用到输入框"
-				onClick={() => store.quoteToInput(text)}
-			>
-				<QuoteIcon />
-				<span>引用</span>
-			</button>
+	if (text.length === 0 && stamp.length === 0 && tokens === undefined) return null;
+	const time = stamp.length > 0 ? <span className="msg-stamp">{stamp}</span> : null;
+	const copy =
+		text.length > 0 ? (
 			<button
 				type="button"
 				className="action"
 				title={copied ? "已复制" : "复制"}
-				aria-label="复制消息"
+				aria-label={copied ? "已复制" : "复制消息"}
 				onClick={() => {
-					void navigator.clipboard
-						.writeText(text)
+					void copyText(text)
 						.then(() => {
 							setCopied(true);
 							return new Promise((resolve) => setTimeout(resolve, 1500));
@@ -379,8 +351,23 @@ function MessageActions({
 				}}
 			>
 				{copied ? <CheckIcon /> : <CopyIcon />}
-				<span>{copied ? "已复制" : "复制"}</span>
 			</button>
+		) : null;
+	const usage =
+		tokens !== undefined && tokens > 0 ? (
+			<span className="msg-tokens" title={`本条回答消耗 ${tokens.toLocaleString("en-US")} token`}>
+				<TokenIcon width={15} height={15} />
+				<span>{`消耗 ${formatTokenCount(tokens)}`}</span>
+			</span>
+		) : null;
+	const stopped = aborted === true ? <span className="msg-stopped">已中断</span> : null;
+	return (
+		<div className="msg-actions" data-clock={clock}>
+			{clock === "start" ? time : null}
+			{copy}
+			{stopped}
+			{usage}
+			{clock === "end" ? time : null}
 		</div>
 	);
 }
@@ -400,15 +387,11 @@ function useElapsedSeconds(): number | undefined {
 
 function RunningRow(): ReactNode {
 	const elapsed = useElapsedSeconds();
-	const { name, tint } = useAgentIdentity();
 	return (
 		<div className="running">
-			<div className={`avatar tint-${tint}`} aria-hidden="true">
-				{initialOf(name)}
-			</div>
 			<span className="running-content">
 				<span className="running-text">
-					{name} 正在思考
+					正在思考
 					{elapsed === undefined ? "…" : `，用时 ${elapsed} 秒…`}
 				</span>
 				<span className="running-bar" aria-hidden="true" />
@@ -467,9 +450,11 @@ function ErrorCard({ reason, detail }: { reason: string; detail: string | undefi
 	);
 }
 
-// —— 工具卡（Aria .tool：圆形状态图标 + 名字 + 摘要 + 展开详情） ——
+// —— 工具卡（现代行卡：圆形状态图标 + 名字 + 摘要 + 展开详情） ——
 
 export function ToolRow({ card }: { card: ToolCard }): ReactNode {
+	// 模型自己 read 了技能文件：和 `/skill:` 加载一样显示成技能卡。
+	if (card.skill !== undefined) return <SkillCard name={card.skill} body={card.output ?? ""} />;
 	const statusText =
 		card.status === "running"
 			? "运行中"
@@ -487,7 +472,11 @@ export function ToolRow({ card }: { card: ToolCard }): ReactNode {
 					<ToolStatusIcon card={card} />
 				</span>
 				<span className="tool-label">{card.name}</span>
-				<span className="tool-detail" data-streaming={card.status === "running" || card.status === "pending" ? "" : undefined}>
+				<span
+					className="tool-detail"
+					title={card.summary}
+					data-streaming={card.status === "running" || card.status === "pending" ? "" : undefined}
+				>
 					{card.summary}
 				</span>
 				{statusText.length > 0 && <span className={`tool-status${card.isError ? " is-error" : ""}`}>{statusText}</span>}

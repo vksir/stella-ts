@@ -1,7 +1,7 @@
 /**
  * HTTP API：Hono 应用工厂。
  *
- * - GET /api/conversations：会话列表（含标题、创建时间；已删除的会话被过滤）。
+ * - GET /api/conversations：会话列表（含标题、创建时间、归档标记；已删除的会话被过滤）。
  * - POST /api/conversations：新建会话（首个是保留的 root 会话），同一 commit 写入元数据（创建时间）。
  * - POST /api/conversations/:id/messages：提交当前消息（客户端只发新消息，不带历史——服务端权威）。
  *   提交 admission 与首条消息的标题写入在同一 commit；回答由 pi-durable 的 generation 提交为
@@ -10,8 +10,14 @@
  *   steer 在当前工具轮次后插入、followUp（缺省）排队进 pi.inbox、reject 直接 409；
  *   运行结束（回答或失败）后按入队顺序依次执行。
  *   请求体可带 requestId：相同 requestId 的重复提交被 pi-durable 幂等去重，返回原提交（GLOSSARY「提交」）。
- * - DELETE /api/conversations/:id：删除会话。pi-durable 没有移除会话的 API，删除是
- *   宿主层归档：先 abort（停运行、撤回排队输入），再置元数据 deleted 标记，列表随之隐藏。
+ * - DELETE /api/conversations/:id：永久删除会话（tombstone）。pi-durable 没有移除会话的 API，
+ *   删除是宿主层永久隐藏：先 abort（停运行、撤回排队输入），再置元数据 deleted 标记，列表永久过滤。
+ * - POST /api/conversations/:id/archive：归档会话（可恢复的隐藏）。先 abort（语义同停止，已生成
+ *   内容保留），再置 archived 标记；列表仍返回该会话（带 archived: true），由前端按筛选决定是否显示。
+ * - POST /api/conversations/:id/unarchive：取消归档，清零 archived 标记。
+ * - POST /api/conversations/:id/reuse：复用空白会话前刷新能力与技能快照。空白没有历史，
+ *   可以安全地按当前预设/技能目录重新解析 `pi.agent` 与 `SkillSnapshot`（新加的技能如
+ *   bilibili 不会因为空白创建得早而缺失）；已发首条消息的会话返回 409。
  * - GET /api/conversations/:id/events：SSE。先推送 watch 的初始 view，之后每次 commit 推送新 view；
  *   运行中的流式 partial（pi.live.generation.message）随每次 commit 一并到达前端。
  *   初始 view 在 `watch.start()` 之前推送（watch 会缓存 start 前的帧并随后补发，顺序不会颠倒）。
@@ -34,26 +40,51 @@
  *   条目 ID 有空洞，客户端只用开区间边界（`before`/`after`/`upTo`）与 `hasMore`，
  *   不按 ID 推算条目数，语义对齐 pi-durable `ConversationTranscript`。
  * - GET /api/presets：预设列表（内置 + 配置文件）、默认预设、默认 maxTurns；
- *   POST /api/conversations 可带 { preset }，创建时解析进 pi.agent（首轮后能力不再变）。
+ *   POST /api/conversations 可带 { preset, cwd }：preset 创建时解析进 pi.agent（首轮后能力不再变），
+ *   cwd 是服务端绝对路径，校验后作为会话初始工作目录（缺省为默认工作区）。
  * - POST /api/conversations/:id/messages 支持 { continue: true }（续跑，不新增用户消息）
  *   与 whenBusy（steer/followUp/reject）；reject 在忙时返回 409。
  * - POST /api/conversations/:id/compact：手动压缩（可带 instructions），返回任务 id。
  * - DELETE /api/conversations/:id/submissions/:submissionId：撤回一条排队提交。
  * - GET /api/conversations/:id/context：上下文占用（已用 token / 窗口 / 系统·工具·消息分解），
  *   优先用最近一次模型请求的 input usage，否则按字符启发式估算。
+ * - GET /api/conversations/:id/prompt：模型请求前缀——回放 `pi.system` 条目得到系统提示词，
+ *   会话 agent 的 `tools` 给出工具声明（名称 / 说明 / JSON Schema）。中栏「上下文」页用。
+ * - GET /api/fs/directories?path=<服务端绝对路径>：列出一级子目录（缺省主目录），给工作目录
+ *   选择器做路径探测。远程部署时浏览器看不到服务端文件系统，路径发现必须由服务端完成；
+ *   响应含 path/parent/home/workspace/platform/separator/roots/crumbs/entries/truncated，
+ *   只列目录（含指向目录的符号链接），不读文件内容。
+ * - POST /api/fs/directories：body { path, name } 在当前目录下新建一级子目录（非递归）。
+ * - GET /api/fs/image?path=<服务端绝对路径>：把本机图片文件当响应体返回，供对话里显示截图、
+ *   二维码这类本地图片（模型只写路径，像素不进上下文；远程访问也能看到）。只认图片扩展名，
+ *   单文件上限 `MAX_IMAGE_BYTES`；不列目录、不改文件。
  * - 静态资源：生产模式伺服 web/dist（npm run build 产物），npm start 直接可用。
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Conversation, EntryId, ModelRef, Submission, SubmissionId, Tx } from "@earendil-works/pi-durable";
+import { getCurrentSystemPrompt, toToolDeclaration } from "@earendil-works/pi-ai";
+import type { AgentChange, Conversation, EntryId, ModelRef, Submission, SubmissionId, Tx } from "@earendil-works/pi-durable";
 import { AssistantEntry, ConversationBusy, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { extname, isAbsolute, relative, resolve } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { ConversationMeta, initialConversationMeta, touchConversation, truncateTitle } from "./conversations.js";
-import { renderSkillsCatalog, SkillSnapshot, type Skill } from "./extensions/skills/index.js";
+import {
+	ConversationMeta,
+	initialConversationMeta,
+	isBlankConversationMeta,
+	touchConversation,
+	truncateTitle,
+} from "./conversations.js";
+import {
+	DirectoryBrowseError,
+	createChildDirectory,
+	listDirectories,
+} from "./directories.js";
+import { renderSkillsCatalog, SkillSnapshot, type Skill, type SkillsStore } from "./extensions/skills/index.js";
+import { skillsPrompt } from "./prompt/skills.js";
 import {
 	bearerToken,
 	clientSource,
@@ -77,6 +108,17 @@ const SSE_PING_MS = 15_000;
 const API_BODY_LIMIT_BYTES = 4 * 1024 * 1024;
 /** 登录请求体上限：一枚登录密钥加 JSON 包装，4KB 足够。 */
 const LOGIN_BODY_LIMIT_BYTES = 4 * 1024;
+/** `GET /api/fs/image` 可返回的图片类型：只认浏览器能直接显示、且不自己执行脚本的格式。 */
+const IMAGE_MEDIA_TYPES: Readonly<Record<string, string>> = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif": "image/gif",
+	".bmp": "image/bmp",
+};
+/** 图片响应上限：截图/二维码远小于此，超出的一律不让接口变成文件下载通道。 */
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export function createApp(stella: Stella): Hono {
 	const app = new Hono();
@@ -238,7 +280,9 @@ export function createApp(stella: Stella): Hono {
 		// 管理页每次打开都重扫一次：watcher 丢事件时不必重启服务。只影响新会话（快照不读目录）。
 		stella.skills.reload();
 		return c.json({
+			// `dir` 是用户可写的技能目录（管理页提示往这里放）；`builtinDir` 随代码发布、只读。
 			dir: stella.skills.dir,
+			builtinDir: stella.skills.builtinDir,
 			skills: stella.skills.skills,
 			diagnostics: stella.skills.diagnostics,
 		});
@@ -281,11 +325,13 @@ export function createApp(stella: Stella): Hono {
 				createdAt?: number;
 				updatedAt?: number;
 				preset: string | null;
+				archived: boolean;
+				blank: boolean;
 			}[] = [];
 			for (const record of page.items) {
 				if (record.owner !== undefined) continue; // 子代理子会话不列
 				const meta = await tx.doc(ConversationMeta, record.id);
-				if (meta.deleted) continue; // 已删除（归档）的会话不进列表
+				if (meta.deleted) continue; // 已删除（tombstone）的会话不进列表；归档的仍返回
 				const updatedAt = typeof meta.updatedAt === "number" && meta.updatedAt > 0 ? meta.updatedAt : meta.createdAt;
 				items.push({
 					id: record.id,
@@ -293,6 +339,10 @@ export function createApp(stella: Stella): Hono {
 					...(meta.createdAt > 0 ? { createdAt: meta.createdAt } : {}),
 					...(updatedAt > 0 ? { updatedAt } : {}),
 					preset: meta.preset ?? null,
+					archived: meta.archived === true,
+					// 空白会话（尚未发首条消息）仍返回，由前端以「不算会话」处理；
+					// 新建会话复用与侧栏隐藏都靠这个字段。
+					blank: isBlankConversationMeta(meta),
 				});
 			}
 			return items;
@@ -315,6 +365,12 @@ export function createApp(stella: Stella): Hono {
 				400,
 			);
 		}
+		const requestedCwd = readOptionalString(body, "cwd");
+		if (requestedCwd === null) return c.json({ error: "cwd 应为非空字符串（服务端绝对路径）" }, 400);
+		if (requestedCwd !== undefined) {
+			const invalid = validateWorkspaceDir(requestedCwd);
+			if (invalid !== undefined) return c.json({ error: invalid }, 400);
+		}
 		const presetId = requestedPreset ?? stella.settings.runtime.defaultPreset;
 		// 预设只决定能力与人设；模型仍用服务端默认值（之后由模型选择器独立切换）。
 		const { agent, skills, preset } = resolvePresetAgent(
@@ -327,6 +383,10 @@ export function createApp(stella: Stella): Hono {
 			},
 			stella.skills.skills,
 		);
+		// 新建工作区：把选中的服务端目录直接写进会话的初始 agent，后续工具调用从第一次就落在这里。
+		const initialAgent = requestedCwd === undefined ? agent : { ...agent, cwd: requestedCwd };
+		// 重名不允许：清单在这一刻定格，也是提醒用户改名的地方。
+		warnSkillDuplicates(stella.skills, preset.id);
 		// 用解析后的预设 id：配置在请求过程中被热更新删除时，回落值与请求值可能不同。
 		const init = (tx: Tx, conversationId: Conversation["id"]): Promise<void> =>
 			writeMeta(tx, conversationId, preset.id, skills);
@@ -334,25 +394,88 @@ export function createApp(stella: Stella): Hono {
 		const root = await harness.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
 		const conversation =
 			root === undefined
-				? await harness.root(BACKGROUND_CONTEXT, { agent, init })
+				? await harness.root(BACKGROUND_CONTEXT, { agent: initialAgent, init })
 				: await harness.createConversation(
-						{ ownership: { kind: "ownerless" }, agent, init },
+						{ ownership: { kind: "ownerless" }, agent: initialAgent, init },
 						BACKGROUND_CONTEXT,
 					);
 		return c.json({ id: conversation.id, preset: preset.id }, 201);
 	});
 
-	// —— 删除：pi-durable 无移除会话的 API，删除为宿主层归档（见 conversations.ts）——
+	// —— 删除：永久隐藏（tombstone）；归档是可恢复的隐藏，两者独立 ——
 
 	app.delete("/api/conversations/:id", async (c) => {
 		const conversation = await requireConversation(stella, c.req.param("id"));
 		if (conversation === undefined) return notFoundConversation(c);
-		// 先停掉运行、撤回排队输入（已生成的部分保留，语义与「停止」一致），再置归档标记。
+		// 先停掉运行、撤回排队输入（已生成的部分保留，语义与「停止」一致），再置删除标记。
 		await conversation.abort(BACKGROUND_CONTEXT);
 		await conversation.commit(async (tx) => {
 			(await tx.doc(ConversationMeta, conversation.id)).deleted = true;
 		}, BACKGROUND_CONTEXT);
 		return c.json({ ok: true });
+	});
+
+	// —— 归档：可恢复的隐藏；运行中的会话归档会先停止运行 ——
+
+	app.post("/api/conversations/:id/archive", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		await conversation.abort(BACKGROUND_CONTEXT);
+		await conversation.commit(async (tx) => {
+			(await tx.doc(ConversationMeta, conversation.id)).archived = true;
+		}, BACKGROUND_CONTEXT);
+		return c.json({ ok: true });
+	});
+
+	app.post("/api/conversations/:id/unarchive", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		await conversation.commit(async (tx) => {
+			(await tx.doc(ConversationMeta, conversation.id)).archived = false;
+		}, BACKGROUND_CONTEXT);
+		return c.json({ ok: true });
+	});
+
+	// —— 复用空白会话：按当前预设/技能目录重新定格能力与技能快照 ——
+
+	/**
+	 * 客户端点「新会话」复用一条已存在的空白时调用。
+	 *
+	 * 空白没有消息，重新解析 `pi.agent` 与 `SkillSnapshot` 不会破坏提示前缀缓存；
+	 * 这修复了一个真实问题：空白创建后新增的技能（如 bilibili）原本不会出现在复用后的
+	 * 新会话里，因为技能清单在创建时已定格。模型与工作目录保持用户当前选择，不重置。
+	 */
+	app.post("/api/conversations/:id/reuse", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		const meta = await harness.snapshot(ConversationMeta, conversation.id, BACKGROUND_CONTEXT);
+		if (meta === undefined) return notFoundConversation(c);
+		if (!isBlankConversationMeta(meta)) {
+			return c.json({ error: "只有尚未发首条消息的会话可以复用" }, 409);
+		}
+		const current = await conversation.agent(BACKGROUND_CONTEXT);
+		const { agent, preset, skills } = resolvePresetAgent(
+			stella.settings,
+			stella.registry,
+			meta.preset ?? undefined,
+			current.model ?? stella.defaultModel,
+			stella.skills.skills,
+		);
+		// 按预设重新解析能力；模型与 cwd 不在这次刷新范围内（用户可能已手动调过）。
+		const change: AgentChange = {
+			extensions: preset.extensions == null ? null : agent.extensions ?? [],
+			tools: preset.tools == null ? null : agent.tools ?? [],
+			modelTools: preset.modelTools == null ? null : agent.modelTools ?? [],
+			instructions: preset.instructions ?? null,
+			maxTurns: agent.maxTurns ?? stella.settings.runtime.defaultMaxTurns,
+			thinkingLevel: preset.thinkingLevel ?? null,
+		};
+		await conversation.configure(change, BACKGROUND_CONTEXT);
+		await conversation.commit(async (tx) => {
+			(await tx.doc(ConversationMeta, conversation.id)).preset = preset.id;
+			await writeSkillSnapshot(tx, conversation.id, skills);
+		}, BACKGROUND_CONTEXT);
+		return c.json({ ok: true, id: conversation.id, preset: preset.id });
 	});
 
 	// —— 会话设置：工作目录 + 当前模型 ——
@@ -410,6 +533,84 @@ export function createApp(stella: Stella): Hono {
 		return c.json({ model: agent.model ?? null });
 	});
 
+	// —— 服务端目录探测：工作目录选择器的路径发现 ——
+	//
+	// 远程部署时，浏览器所在机器与服务端不是同一台：选择器不能依赖浏览器原生目录
+	// 选择 API，必须列服务端自己的文件系统。这里只返回目录与目录名，不读文件内容；
+	// 登录密钥持有者本就可以让 agent 读写该文件系统，浏览路径不扩大能力边界。
+	app.get("/api/fs/directories", async (c) => {
+		try {
+			const listing = await listDirectories(c.req.query("path"), {
+				workspaceDir: stella.config.workspaceDir,
+			});
+			return c.json(listing);
+		} catch (error) {
+			if (error instanceof DirectoryBrowseError) return c.json({ error: error.message }, error.status);
+			throw error;
+		}
+	});
+
+	// —— 本地图片：对话里引用本机图片时取字节 ——
+	//
+	// 模型只写路径（`![二维码](C:/x.png)`），像素不进上下文；网页自己带登录票据取回，
+	// 所以远程访问也能看到服务端的截图、二维码，不依赖看图程序是否在用户那台机器上。
+	app.get("/api/fs/image", async (c) => {
+		const requested = c.req.query("path") ?? "";
+		if (requested.length === 0 || requested.includes("\u0000")) {
+			return c.json({ error: "path 应为图片文件的绝对路径" }, 400);
+		}
+		if (!isAbsolute(requested)) return c.json({ error: "path 应为绝对路径" }, 400);
+		const mediaType = IMAGE_MEDIA_TYPES[extname(requested).toLowerCase()];
+		if (mediaType === undefined) {
+			return c.json({ error: `只支持图片：${Object.keys(IMAGE_MEDIA_TYPES).join("、")}` }, 400);
+		}
+		let size: number;
+		try {
+			const stat = statSync(requested);
+			if (!stat.isFile()) return c.json({ error: "不是文件" }, 404);
+			size = stat.size;
+		} catch {
+			return c.json({ error: "图片文件不存在" }, 404);
+		}
+		if (size > MAX_IMAGE_BYTES) {
+			return c.json({ error: `图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB` }, 413);
+		}
+		try {
+			const bytes = await readFile(requested);
+			return c.body(bytes, 200, {
+				"content-type": mediaType,
+				"content-length": String(bytes.byteLength),
+				// 路径即文件：换图（比如重新扫码）要能立即看到新内容。
+				"cache-control": "no-store",
+			});
+		} catch {
+			return c.json({ error: "图片文件读不到（可能没有权限）" }, 404);
+		}
+	});
+
+	app.post("/api/fs/directories", async (c) => {
+		let body: unknown;
+		try {
+			body = await c.req.json();
+		} catch {
+			return c.json({ error: "请求体应为 JSON" }, 400);
+		}
+		const parent = readOptionalString(body, "path");
+		// 目录名保留原始拼写（只拒绝全空白）：trim 会创建出另一个同级的名字。
+		const name = readRawString(body, "name");
+		if (parent === null || name === null) return c.json({ error: "path 与 name 应为非空字符串" }, 400);
+		if (parent === undefined || name === undefined) {
+			return c.json({ error: '请求体应为 { path: "父目录绝对路径", name: "新目录名" }' }, 400);
+		}
+		try {
+			const created = await createChildDirectory(parent, name);
+			return c.json(created, 201);
+		} catch (error) {
+			if (error instanceof DirectoryBrowseError) return c.json({ error: error.message }, error.status);
+			throw error;
+		}
+	});
+
 	// —— 消息提交 ——
 
 	app.post("/api/conversations/:id/messages", async (c) => {
@@ -461,6 +662,21 @@ export function createApp(stella: Stella): Hono {
 			);
 		}
 		const content = expansion === undefined ? request : expansion.text;
+		// 技能加载落在自定义条目上（不是 `pi.user`）：前端据此把技能正文收成一行。
+		// 条目的模型消息仍是 `content`（技能正文 + 要求），模型看到的上下文不变。
+		const skillEntry =
+			expansion === undefined
+				? undefined
+				: {
+						kind: SKILL_ENTRY_KIND,
+						data: {
+							name: expansion.name,
+							request,
+							body: expansion.body,
+							filePath: expansion.filePath,
+							baseDir: expansion.baseDir,
+						},
+					};
 		const requestId = readRequestId(body);
 		const whenBusy = readWhenBusy(body);
 		if (whenBusy === null) {
@@ -472,6 +688,7 @@ export function createApp(stella: Stella): Hono {
 		const draft = {
 			type: "input",
 			content,
+			...(skillEntry !== undefined ? { entry: skillEntry } : {}),
 			...(requestId !== undefined ? { requestId } : {}),
 			...(whenBusy !== undefined ? { whenBusy } : {}),
 		} as const;
@@ -479,8 +696,21 @@ export function createApp(stella: Stella): Hono {
 			const submissionId = await conversation.commit(async (tx) => {
 				const id = await conversation.submit(tx, draft);
 				const meta = await tx.doc(ConversationMeta, conversation.id);
-				// 标题取用户写的要求，不取拼接进来的技能正文（否则标题会变成 frontmatter）。
-				if (meta.title === null) meta.title = truncateTitle(request.length > 0 ? request : "技能");
+				if (meta.title === null) {
+					// 空白会话的第一条消息：技能目录可能在空白创建后变过（例如新增 bilibili）。
+					// 此刻还没有历史与提示缓存，按当前目录重新定格技能快照是安全的。
+					const { preset: resolvedPreset, skills: currentSkills } = resolvePresetAgent(
+						stella.settings,
+						stella.registry,
+						meta.preset ?? undefined,
+						stella.defaultModel,
+						stella.skills.skills,
+					);
+					meta.preset = resolvedPreset.id;
+					await writeSkillSnapshot(tx, conversation.id, currentSkills);
+					// 标题取用户写的要求，不取拼接进来的技能正文（否则标题会变成 frontmatter）。
+					meta.title = truncateTitle(request.length > 0 ? request : "技能");
+				}
 				touchConversation(meta);
 				return id;
 			}, BACKGROUND_CONTEXT);
@@ -642,6 +872,29 @@ export function createApp(stella: Stella): Hono {
 		return c.json({ entries: [...page.items].reverse(), hasMore: page.next !== undefined });
 	});
 
+	// —— 本会话可用的技能（创建时定格的快照）：给 composer 的 `/skill:` 补全用 ——
+
+	app.get("/api/conversations/:id/skills", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		const snapshot = await stella.harness.snapshot(SkillSnapshot, conversation.id, BACKGROUND_CONTEXT);
+		return c.json({
+			skills: readSkillEntries(snapshot).map((entry) => ({
+				name: entry.name,
+				description: entry.description,
+				disableModelInvocation: entry.disableModelInvocation,
+			})),
+		});
+	});
+
+	// —— 上下文页：模型每次请求的前缀（系统提示词 + 工具声明） ——
+
+	app.get("/api/conversations/:id/prompt", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		return c.json(await conversationPrompt(conversation));
+	});
+
 	// —— 上下文占用：给 composer 底部的 dsh 风格上下文环 + 分解面板 ——
 
 	app.get("/api/conversations/:id/context", async (c) => {
@@ -759,8 +1012,59 @@ function readContent(body: unknown): string | undefined {
 	return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/** `/skill` 展开的结果：成功给正文，失败区分「不在会话清单」与「文件读不到」。 */
-export type SkillExpansion = { readonly text: string } | { readonly error: "missing" | "unreadable" };
+/**
+ * 技能重名警告：清单在**创建会话**时定格，所以警告也放在这一刻——用户刚选了预设，
+ * 能对上哪一份被用上。扫描期发现的重名同时进 GET /api/skills 的诊断（技能名为先到先得：
+ * 内置目录在前，用户目录在后）。
+ */
+function warnSkillDuplicates(skills: SkillsStore, presetId: string): void {
+	for (const duplicate of skills.duplicates) {
+		console.warn(
+			`[stella] 技能重名：“${duplicate.name}”（预设 ${presetId}）。` +
+				`保留 ${duplicate.keptPath}，忽略 ${duplicate.skippedPath}；请改名，技能不允许重名。`,
+		);
+	}
+}
+
+/** 技能加载条目的 kind（`pi.` 前缀归 pi-durable，宿主只能用其他名字）。 */
+export const SKILL_ENTRY_KIND = "stella.skill";
+
+/** 快照里的一条技能（`SkillSnapshot.entries` 是 `Skill[]` 的 JSON）。 */
+type SkillSnapshotEntry = Pick<Skill, "name" | "description" | "filePath" | "baseDir" | "disableModelInvocation">;
+
+/** 读会话快照里的技能：没快照/坏 JSON/元素不完整都当作没技能。 */
+function readSkillEntries(snapshot: { readonly entries: string } | undefined): readonly SkillSnapshotEntry[] {
+	if (snapshot === undefined) return [];
+	let entries: unknown;
+	try {
+		entries = JSON.parse(snapshot.entries);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(entries)) return [];
+	return entries.filter((item): item is SkillSnapshotEntry => {
+		if (typeof item !== "object" || item === null) return false;
+		const value = item as Partial<Record<keyof SkillSnapshotEntry, unknown>>;
+		return (
+			typeof value.name === "string" &&
+			typeof value.description === "string" &&
+			typeof value.filePath === "string" &&
+			typeof value.baseDir === "string" &&
+			typeof value.disableModelInvocation === "boolean"
+		);
+	});
+}
+
+/** `/skill` 展开的结果：成功给正文与展示用的元数据，失败区分「不在会话清单」与「文件读不到」。 */
+export type SkillExpansion =
+	| {
+			readonly text: string;
+			readonly name: string;
+			readonly filePath: string;
+			readonly baseDir: string;
+			readonly body: string;
+	  }
+	| { readonly error: "missing" | "unreadable" };
 
 /**
  * 把技能正文拼在用户要求前面。技能只在本会话创建时的快照里找，不读目录：
@@ -773,26 +1077,10 @@ export async function expandSkillMessage(
 	request: string,
 ): Promise<SkillExpansion> {
 	const snapshot = await stella.harness.snapshot(SkillSnapshot, conversationId, BACKGROUND_CONTEXT);
-	if (snapshot === undefined) return { error: "missing" };
-	let entries: unknown;
-	try {
-		entries = JSON.parse(snapshot.entries);
-	} catch {
-		return { error: "missing" };
-	}
-	if (!Array.isArray(entries)) return { error: "missing" };
-	const entry = entries.find(
-		(item): item is Pick<Skill, "name" | "filePath" | "baseDir"> =>
-			typeof item === "object" &&
-			item !== null &&
-			(item as { name?: unknown }).name === name &&
-			typeof (item as { filePath?: unknown }).filePath === "string" &&
-			typeof (item as { baseDir?: unknown }).baseDir === "string",
-	);
+	const entry = readSkillEntries(snapshot).find((item) => item.name === name);
 	if (entry === undefined) return { error: "missing" };
-	// 快照由服务端扫描写入，这里再守一道：只读技能目录里的文件。
-	const inside = relative(resolve(stella.skills.dir), resolve(entry.filePath));
-	if (inside.startsWith("..") || isAbsolute(inside)) return { error: "unreadable" };
+	// 快照由服务端扫描写入，这里再守一道：只读技能根（内置 + 用户目录）里的文件。
+	if (!stella.skills.contains(entry.filePath)) return { error: "unreadable" };
 	let body: string;
 	try {
 		body = readFileSync(entry.filePath, "utf8");
@@ -800,10 +1088,17 @@ export async function expandSkillMessage(
 		return { error: "unreadable" };
 	}
 	const content = stripFrontmatter(body);
-	// 手动加载的技能可能从未进过系统提示，所以把目录基准一起告诉模型。
-	const header = `Loaded skill "${entry.name}". Resolve relative paths against its directory: ${entry.baseDir}\n\n`;
-	const block = `<skill name="${entry.name}" location="${entry.filePath}">\n${content}\n</skill>`;
-	return { text: request.length > 0 ? `${header}${block}\n\n---\n\n${request}` : `${header}${block}` };
+	// 手动加载的技能可能从未进过系统提示，所以正文里带上目录基准（文案在 prompt/skills.ts）。
+	return {
+		text: skillsPrompt.messages.loaded(
+			{ name: entry.name, baseDir: entry.baseDir, filePath: entry.filePath, body: content },
+			request,
+		),
+		name: entry.name,
+		filePath: entry.filePath,
+		baseDir: entry.baseDir,
+		body: content,
+	};
 }
 
 /** 去掉 SKILL.md 开头的 frontmatter，只把正文发给模型。 */
@@ -837,6 +1132,15 @@ function readOptionalString(body: unknown, key: string): string | undefined | nu
 	if (typeof value !== "string") return null;
 	const trimmed = value.trim();
 	return trimmed.length > 0 ? trimmed : null;
+}
+
+/** 可选原始字符串字段：缺失返回 undefined，非法（不是字符串/空串）返回 null；不做 trim。 */
+function readRawString(body: unknown, key: string): string | undefined | null {
+	if (typeof body !== "object" || body === null) return undefined;
+	const value = (body as Record<string, unknown>)[key];
+	if (value === undefined) return undefined;
+	if (typeof value !== "string" || value.length === 0) return null;
+	return value;
 }
 
 /** 请求体 { continue: true }：续跑当前上下文，不新增用户消息。 */
@@ -891,6 +1195,15 @@ async function writeMeta(
 ): Promise<void> {
 	Object.assign(await tx.doc(ConversationMeta, conversationId), initialConversationMeta(), { preset });
 	// 技能清单在这一刻定格：之后目录增删改都不会动这个会话的系统提示（保住模型侧的前缀缓存）。
+	await writeSkillSnapshot(tx, conversationId, skills);
+}
+
+/** 把当前技能清单写进会话快照（创建会话与复用空白会话共用）。 */
+async function writeSkillSnapshot(
+	tx: Tx,
+	conversationId: Conversation["id"],
+	skills: readonly Skill[],
+): Promise<void> {
 	Object.assign(await tx.doc(SkillSnapshot, conversationId), {
 		catalog: renderSkillsCatalog(skills),
 		entries: JSON.stringify(skills),
@@ -928,6 +1241,43 @@ async function settleSubmission(conversation: Conversation, submission: Submissi
 	} catch (error) {
 		console.error(`[stella] 提交 ${submission.id} 处理失败：`, error);
 	}
+}
+
+// —— 请求前缀：系统提示词与工具声明 ——
+
+/** `GET /api/conversations/:id/prompt` 的响应：模型请求的上下文前缀。 */
+interface ConversationPrompt {
+	/** 完整系统提示词：`content` 加上有序 section（section 自带 `<key>` 标签）。首轮请求前为空串。 */
+	readonly systemPrompt: string;
+	/** 本轮会提供给模型的工具声明。 */
+	readonly tools: readonly {
+		readonly name: string;
+		readonly description: string;
+		readonly parameters: unknown;
+	}[];
+}
+
+/**
+ * 回放会话的 `pi.system` 条目得到系统提示词，再取 agent 的工具声明。
+ * 系统提示词在第一次运行开始时写入会话，之后基本固定（前缀缓存的前提，见 ADR-0005）；
+ * 重置会话后，下一次请求会按当时的 section 重新渲染。
+ */
+async function conversationPrompt(conversation: Conversation): Promise<ConversationPrompt> {
+	const [context, agent] = await Promise.all([
+		conversation.context(BACKGROUND_CONTEXT),
+		conversation.agent(BACKGROUND_CONTEXT),
+	]);
+	return {
+		systemPrompt: getCurrentSystemPrompt(context.messages),
+		tools: agent.tools.map((tool) => {
+			const declaration = toToolDeclaration(tool);
+			return {
+				name: declaration.name,
+				description: declaration.description ?? "",
+				parameters: declaration.parameters,
+			};
+		}),
+	};
 }
 
 // —— 上下文占用估算（dsh ContextMeter 的等价物） ——

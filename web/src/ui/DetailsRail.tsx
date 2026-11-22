@@ -1,5 +1,5 @@
 /**
- * 会话详情栏（Aria 的 Session Details）：
+ * 会话详情栏（dsh 风格的右侧栏）：
  * 预设卡 / 上下文用量 / 工具轨迹 / 会话信息。全部用真实数据，不摆假指标。
  *
  * <1280px 时由 CSS 变成右侧抽屉；完整轨迹通过弹层查看。
@@ -11,7 +11,7 @@ import { store } from "../store/app-store";
 import { TraceView } from "./ChatFlow";
 import { CloseIcon } from "./icons";
 import { useApp, useFlowKeys } from "./hooks";
-import { baseName, formatFull, relativeTime, timeOf } from "./format";
+import { displayBaseName, formatFull, relativeTime, timeOf } from "./format";
 import { initialOf, presetOf, tintFor } from "./preset";
 
 function formatTokens(value: number): string {
@@ -75,7 +75,7 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 	return (
 		<aside id="details" className="details-col" aria-label="会话详情">
 			<div className="details-head">
-				<span className="details-label">SESSION DETAILS</span>
+				<span className="details-label">会话详情</span>
 				<button className="icon-btn subtle" type="button" aria-label="关闭会话详情" title="关闭" onClick={onClose}>
 					<CloseIcon width={15} height={15} />
 				</button>
@@ -89,10 +89,12 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 							<div className="dc-name">Stella</div>
 							<div className="dc-title">{presetName}</div>
 						</div>
-						<span className={`dc-state${app.busy ? " live" : ""}`}>
-							<span className="dot" />
-							{app.busy ? "运行中" : "空闲"}
-						</span>
+						{app.busy && (
+							<span className="dc-state live">
+								<span className="dot" />
+								运行中
+							</span>
+						)}
 					</div>
 					<p className="dc-desc">
 						{preset?.description ?? "该会话创建于预设元数据之前；能力已锁定在会话里。"}
@@ -193,7 +195,7 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 					</div>
 					<div className="info-row">
 						<span>工作目录</span>
-						<span title={app.workspace?.cwd}>{baseName(app.workspace?.cwd ?? "") || "—"}</span>
+						<span title={app.workspace?.cwd}>{displayBaseName(app.workspace?.cwd ?? "") || "—"}</span>
 					</div>
 					<div className="info-row">
 						<span>会话标识</span>
@@ -201,7 +203,7 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 					</div>
 				</div>
 
-				<div className="details-note">Stella · 本地部署。工具调用会真实读写工作目录、执行命令。</div>
+				<div className="details-note">Stella · 服务端执行。工具调用会真实读写服务端工作目录、执行命令。</div>
 			</div>
 
 			{traceOpen && (
@@ -210,7 +212,7 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 					<div className="modal-dialog trace-dialog" role="dialog" aria-modal="true" aria-labelledby="trace-title">
 						<div className="modal-header">
 							<div>
-								<div className="modal-eyebrow">TOOL TRACE</div>
+								<div className="modal-eyebrow">工具轨迹</div>
 								<h3 id="trace-title" className="modal-title">
 									工具轨迹
 								</h3>

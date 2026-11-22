@@ -1,24 +1,34 @@
 /**
- * 应用外壳（Aria 纸感工作台）：侧栏 / 对话 / 详情三栏。
+ * 应用外壳（现代工作台，布局参考 dsh）：侧栏 / 对话 / 详情三栏。
  *
- * - 侧栏：品牌、新建、搜索（`/`）、按最近活动分组、会话删除、工作区与技能/主题。
- * - 中栏：顶栏（标题、状态、详情开关）、消息流、粘底输入卡。
+ * - 侧栏：品牌、新会话、技能 / 外观、工作区树、会话列表、工作区账户。
+ * - 中栏：空白页无标题；会话页为标题 + 模式徽标 + 对话 / 上下文 Tab。
  * - 右栏：预设卡、上下文、工具轨迹、会话信息；<1280px 变成抽屉。
  *
- * 功能语义沿用 Stella：预设创建时锁定、排队/插话、续跑、引用、压缩通知、缺口补齐。
+ * 功能语义沿用 Stella：预设创建时锁定、排队/插话、续跑、复制、压缩通知、缺口补齐。
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ConversationSummary } from "../api";
 import { store } from "../store/app-store";
+import {
+	archivedCount,
+	filterSessions,
+	isBlank,
+	sessionTitle,
+	type ArchiveFilter,
+} from "../store/session-filter";
 import { cycleTheme, loadThemePref } from "../theme";
 import {
+	ArchiveIcon,
+	CheckIcon,
+	ChevronRightIcon,
+	FilterIcon,
 	FolderIcon,
+	FolderPlusIcon,
 	LogoutIcon,
 	MenuIcon,
 	MoonIcon,
 	PanelCollapseIcon,
-	PanelExpandIcon,
 	PanelIcon,
 	SearchIcon,
 	SkillIcon,
@@ -26,15 +36,17 @@ import {
 	SunIcon,
 	SystemIcon,
 	TrashIcon,
+	UnarchiveIcon,
 } from "./icons";
-import { ComposerSeat } from "./Composer";
+import { ComposerSeat, PresetMode } from "./Composer";
 import { ChatFlow } from "./ChatFlow";
+import { ContextView } from "./ContextView";
 import { DetailsRail } from "./DetailsRail";
 import { LoginGate } from "./LoginGate";
 import { SkillsPanel } from "./SkillsPanel";
 import { useApp, useMedia } from "./hooks";
-import { DAY_MS, baseName, relativeTime, startOfDay, timeOf } from "./format";
-import { initialOf, presetOf, tintFor } from "./preset";
+import { displayBaseName, relativeTime, timeOf } from "./format";
+import { initialOf, presetOf } from "./preset";
 
 // —— 侧栏状态（App 持有，dataset 同步给 CSS） ——
 
@@ -69,34 +81,125 @@ function initialCollapsed(): boolean {
 	return loadSidebarCollapsed() ?? window.innerWidth < 1024;
 }
 
-interface SessionGroup {
-	label: string;
-	items: ConversationSummary[];
-}
+/** 归档筛选的三档文案（与 dsh 的 view options 对齐）。 */
+const ARCHIVE_FILTER_LABEL: Record<ArchiveFilter, string> = {
+	hide: "隐藏已归档",
+	show: "显示已归档",
+	only: "仅看已归档",
+};
 
-function groupSessions(conversations: readonly ConversationSummary[], query: string): SessionGroup[] {
-	const needle = query.trim().toLowerCase();
-	const filtered = needle.length === 0
-		? [...conversations]
-		: conversations.filter((conversation) => (conversation.title ?? "新对话").toLowerCase().includes(needle));
-	filtered.sort((a, b) => timeOf(b) - timeOf(a));
-	if (needle.length > 0) return [{ label: `搜索结果 · ${filtered.length}`, items: filtered }];
+/** 侧栏筛选菜单：归档显示范围（只改本地显示偏好，不动会话数据）。 */
+function SessionFilter({ total }: { total: number }): ReactNode {
+	const app = useApp();
+	const [open, setOpen] = useState(false);
+	const wrapRef = useRef<HTMLDivElement>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
 
-	const today = startOfDay(Date.now());
-	const buckets = new Map<string, ConversationSummary[]>([
-		["今天", []],
-		["昨天", []],
-		["更早", []],
-	]);
-	for (const conversation of filtered) {
-		const time = timeOf(conversation);
-		const diff = time <= 0 ? 99 : Math.round((today - startOfDay(time)) / DAY_MS);
-		const label = diff <= 0 ? "今天" : diff === 1 ? "昨天" : "更早";
-		buckets.get(label)!.push(conversation);
-	}
-	return [...buckets.entries()]
-		.filter(([, items]) => items.length > 0)
-		.map(([label, items]) => ({ label, items }));
+	const close = (restoreFocus: boolean): void => {
+		setOpen(false);
+		if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+	};
+
+	// 点到菜单外 / Esc 关闭；Esc 把焦点还给触发按钮。
+	useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (event: PointerEvent): void => {
+			if (event.target instanceof Node && wrapRef.current?.contains(event.target) === true) return;
+			setOpen(false);
+		};
+		const onKey = (event: KeyboardEvent): void => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			close(true);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [open]);
+
+	// 打开时把焦点放到当前选项（找不到就第一项）。
+	useEffect(() => {
+		if (!open) return;
+		const menu = menuRef.current;
+		(menu?.querySelector<HTMLElement>(".filter-option.is-current") ?? menu?.querySelector<HTMLElement>(".filter-option"))?.focus();
+	}, [open]);
+
+	const moveFocus = (step: number): void => {
+		const menu = menuRef.current;
+		if (menu === null) return;
+		const options = [...menu.querySelectorAll<HTMLButtonElement>(".filter-option")];
+		if (options.length === 0) return;
+		const from = options.indexOf(document.activeElement as HTMLButtonElement);
+		options[(from + step + options.length) % options.length]?.focus();
+	};
+
+	const currentLabel = ARCHIVE_FILTER_LABEL[app.archiveFilter];
+	return (
+		<div className="filter-wrap" ref={wrapRef}>
+			<button
+				ref={triggerRef}
+				id="session-filter"
+				className={`icon-btn subtle filter-trigger${app.archiveFilter !== "hide" ? " is-on" : ""}`}
+				type="button"
+				title={`筛选会话：${currentLabel}`}
+				aria-label={`筛选会话（当前：${currentLabel}）`}
+				aria-haspopup="menu"
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+				onKeyDown={(event) => {
+					if (event.key !== "ArrowDown") return;
+					event.preventDefault();
+					setOpen(true);
+				}}
+			>
+				<FilterIcon />
+				{app.archiveFilter !== "hide" && <span className="filter-indicator" aria-hidden="true" />}
+			</button>
+			{open && (
+				<div
+					ref={menuRef}
+					className="filter-menu"
+					role="menu"
+					aria-label="筛选会话"
+					onKeyDown={(event) => {
+						if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+							event.preventDefault();
+							moveFocus(event.key === "ArrowDown" ? 1 : -1);
+						}
+					}}
+				>
+					<div className="filter-menu-label">归档会话</div>
+					{(["hide", "show", "only"] as const).map((option) => {
+						const selected = app.archiveFilter === option;
+						return (
+							<button
+								key={option}
+								type="button"
+								role="menuitemradio"
+								aria-checked={selected}
+								className={`filter-option${selected ? " is-current" : ""}`}
+								onClick={() => {
+									store.setArchiveFilter(option);
+									close(true);
+								}}
+							>
+								<span className="filter-check" aria-hidden="true">
+									{selected && <CheckIcon />}
+								</span>
+								<span className="filter-option-label">{ARCHIVE_FILTER_LABEL[option]}</span>
+								{option === "only" && total > 0 && <span className="filter-count">{total}</span>}
+							</button>
+						);
+					})}
+					<p className="filter-hint">已归档会话不可打开；取消归档后恢复。</p>
+				</div>
+			)}
+		</div>
+	);
 }
 
 interface SidebarState {
@@ -118,13 +221,22 @@ const Sidebar = memo(function Sidebar({
 	const app = useApp();
 	const [themePref, setThemePref] = useState(loadThemePref);
 	const [query, setQuery] = useState("");
+	const [searchOpen, setSearchOpen] = useState(false);
 	const [newPreset, setNewPreset] = useState(() => store.lastPreset());
 	const searchRef = useRef<HTMLInputElement>(null);
 	const wantSearchFocus = useRef(false);
 	const collapsed = state.collapsed;
 
-	const groups = useMemo(() => groupSessions(app.conversations, query), [app.conversations, query]);
+	const sessions = useMemo(
+		() => filterSessions(app.conversations, query, app.archiveFilter),
+		[app.conversations, query, app.archiveFilter],
+	);
+	const archivedTotal = archivedCount(app.conversations);
+	const current = app.conversations.find((conversation) => conversation.id === app.conversationId);
+	const currentBlank = current !== undefined && isBlank(current);
 	const needle = query.trim();
+	const themeTitle =
+		themePref === "light" ? "主题：浅色" : themePref === "dark" ? "主题：深色" : "主题：跟随系统";
 
 	// 切换会话 / 打开抽屉后把当前行滚进可视区（列表很长时否则看不到高亮）
 	useEffect(() => {
@@ -135,6 +247,20 @@ const Sidebar = memo(function Sidebar({
 		return () => cancelAnimationFrame(frame);
 	}, [app.conversationId, app.conversations.length, collapsed]);
 
+	// 搜索打开后把焦点交给输入框
+	useEffect(() => {
+		if (!searchOpen) return;
+		const frame = requestAnimationFrame(() => searchRef.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, [searchOpen]);
+
+	// 从 rail 展开后，把焦点交给搜索框
+	useEffect(() => {
+		if (collapsed || !wantSearchFocus.current) return;
+		wantSearchFocus.current = false;
+		setSearchOpen(true);
+	}, [collapsed]);
+
 	// `/` 聚焦搜索（输入框/文本域里不抢）
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
@@ -143,31 +269,25 @@ const Sidebar = memo(function Sidebar({
 			const target = event.target;
 			if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']") !== null) return;
 			event.preventDefault();
-			if (state.collapsed) {
+			if (collapsed) {
 				wantSearchFocus.current = true;
 				state.set(false, true);
 			} else {
-				searchRef.current?.focus();
+				setSearchOpen(true);
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, [collapsed, state.set]);
 
-	// 从 rail 展开后，把焦点交给搜索框
-	useEffect(() => {
-		if (collapsed || !wantSearchFocus.current) return;
-		wantSearchFocus.current = false;
-		requestAnimationFrame(() => searchRef.current?.focus());
-	}, [collapsed]);
-
 	const cwd = app.workspace?.cwd ?? "";
-	const cwdName = baseName(cwd);
+	const cwdName = displayBaseName(cwd);
 	const connText = app.connected ? "已连接" : app.conversationId === undefined ? "未连接" : "重连中…";
 
 	/** 新建会话；抽屉宽度下建完就收起，直接看到新会话。 */
 	const createSession = (): void => {
 		setQuery("");
+		setSearchOpen(false);
 		void store.createConversation().catch((error) => store.showError(error));
 		if (!state.desktop) state.set(true, true);
 	};
@@ -194,10 +314,6 @@ const Sidebar = memo(function Sidebar({
 								<StarIcon width={9} height={9} />
 							</span>
 							<span className="brand-word">Stella</span>
-							<span className="brand-sub">DAILY AGENT</span>
-							<span className="rail-expand" aria-hidden="true">
-								<PanelExpandIcon />
-							</span>
 						</button>
 						<button
 							id="sidebar-collapse"
@@ -215,10 +331,11 @@ const Sidebar = memo(function Sidebar({
 						id="new-conversation"
 						className="new-session"
 						type="button"
+						aria-label="新会话"
 						onClick={createSession}
 					>
 						<span className="ns-plus" aria-hidden="true" />
-						<span className="new-session-label">新建会话</span>
+						<span className="new-session-label">新会话</span>
 						{!collapsed && <kbd>{isMac() ? "⌘⌥N" : "Ctrl Alt N"}</kbd>}
 					</button>
 
@@ -246,6 +363,15 @@ const Sidebar = memo(function Sidebar({
 						</div>
 					)}
 
+					<nav className="panel-list" aria-label="全局入口">
+						<button id="skills-open" className="panel-row" type="button" onClick={onOpenSkills}>
+							<span className="panel-glyph">
+								<SkillIcon />
+							</span>
+							<span className="panel-title">技能</span>
+						</button>
+					</nav>
+
 					{collapsed ? (
 						<button
 							type="button"
@@ -259,100 +385,196 @@ const Sidebar = memo(function Sidebar({
 						>
 							<SearchIcon />
 						</button>
-					) : (
-						<label className="search">
-							<span className="search-icon" aria-hidden="true">
-								<SearchIcon />
-							</span>
-							<input
-								ref={searchRef}
-								type="search"
-								value={query}
-								placeholder="搜索会话"
-								aria-label="搜索会话"
-								autoComplete="off"
-								spellCheck={false}
-								onChange={(event) => setQuery(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key === "Escape") {
-										setQuery("");
-										searchRef.current?.blur();
-									}
-								}}
-							/>
-							<kbd className="search-kbd">/</kbd>
-						</label>
-					)}
+					) : null}
 
-					{!collapsed && (
-						<div className="list-head">
-							<span>会话</span>
-							<span className="list-head-meta">
-								{app.busy ? (
-									<>
-										<span className="si-live" />1 个进行中
-									</>
-								) : null}
-							</span>
+					<div className="region-area">
+						<div className="section-header">
+							{searchOpen ? (
+								<label className="section-search">
+									<span className="search-icon" aria-hidden="true">
+										<SearchIcon />
+									</span>
+									<input
+										ref={searchRef}
+										type="search"
+										value={query}
+										placeholder="搜索会话"
+										aria-label="搜索会话"
+										autoComplete="off"
+										spellCheck={false}
+										onChange={(event) => setQuery(event.target.value)}
+										onBlur={() => {
+											if (query.trim().length === 0) setSearchOpen(false);
+										}}
+										onKeyDown={(event) => {
+											if (event.key === "Escape") {
+												setQuery("");
+												setSearchOpen(false);
+											}
+										}}
+									/>
+								</label>
+							) : (
+								<>
+									<span className="section-label">{app.archiveFilter === "only" ? "已归档" : "工作区"}</span>
+									<div className="section-actions">
+										<SessionFilter total={archivedTotal} />
+										<button
+											className="icon-btn subtle"
+											type="button"
+											title="搜索会话"
+											aria-label="搜索会话"
+											onClick={() => setSearchOpen(true)}
+										>
+											<SearchIcon />
+										</button>
+										<button
+											className="icon-btn subtle"
+											type="button"
+											title="新建工作区"
+											aria-label="新建工作区"
+											onClick={() => {
+												window.dispatchEvent(new Event("stella:create-workspace"));
+												if (!state.desktop) state.set(true, true);
+											}}
+										>
+											<FolderPlusIcon />
+										</button>
+									</div>
+								</>
+							)}
 						</div>
-					)}
 
-					<div id="conversation-list" className="session-scroll">
-						{groups.length === 0 && (
-							<div className="empty-list">
-								{needle.length > 0 ? `没有找到与「${needle}」相关的会话` : "还没有会话，点击上方「新建会话」开始。"}
-							</div>
-						)}
-						{groups.map((group) => (
-							<div key={group.label} className="session-group">
-								{!collapsed && <div className="group-label">{group.label}</div>}
-								<ul className="session-list">
-									{group.items.map((conversation) => {
-										const preset = presetOf(app, conversation.preset ?? app.preset);
-										const name = preset?.name ?? "默认预设";
-										const tint = tintFor(conversation.preset ?? preset?.id);
-										const active = conversation.id === app.conversationId;
-										const live = active && app.busy;
-										return (
-											<li key={conversation.id} className={`session-item${active ? " active" : ""}`}>
+						<div className="tree-body">
+							<button
+								type="button"
+								className="workspace-row"
+								title={cwd ? `工作目录：${cwd}（点击更换）` : "工作目录"}
+								aria-haspopup="dialog"
+								onClick={() => window.dispatchEvent(new Event("stella:open-workspace"))}
+							>
+								<span className="workspace-folder">
+									<FolderIcon />
+								</span>
+								<span className="workspace-name">{cwdName.length > 0 ? cwdName : "工作区"}</span>
+								<span className="workspace-row-chevron" aria-hidden="true">
+									<ChevronRightIcon width={12} height={12} />
+								</span>
+							</button>
+
+							{sessions.length === 0 && (
+								<div className="empty-list">
+									{needle.length > 0 ? (
+										`没有找到与「${needle}」相关的会话`
+									) : app.archiveFilter === "only" ? (
+										<>
+											<div>还没有已归档的会话。</div>
+											<button
+												type="button"
+												className="empty-action"
+												onClick={() => store.setArchiveFilter("hide")}
+											>
+												查看全部会话
+											</button>
+										</>
+									) : currentBlank ? (
+										<>
+											<div>当前是新会话。</div>
+											<div>发送第一条消息后，它才会出现在会话列表里。</div>
+										</>
+									) : archivedTotal > 0 ? (
+										<>
+											<div>当前没有未归档的会话。</div>
+											<button
+												type="button"
+												className="empty-action"
+												onClick={() => store.setArchiveFilter("only")}
+											>
+												{`查看已归档（${archivedTotal}）`}
+											</button>
+										</>
+									) : (
+										"还没有会话，点击上方「新会话」开始。"
+									)}
+								</div>
+							)}
+							<ul className="session-list">
+								{sessions.map((conversation) => {
+									const preset = presetOf(app, conversation.preset ?? app.preset);
+									const name = preset?.name ?? "默认预设";
+									const title = sessionTitle(conversation);
+									const active = conversation.id === app.conversationId;
+									const archived = conversation.archived === true;
+									const live = active && app.busy && !archived;
+									return (
+										<li
+											key={conversation.id}
+											className={`session-item${active ? " active" : ""}${archived ? " archived" : ""}`}
+										>
+											<button
+												type="button"
+												className="session-main"
+												aria-label={`${title} · ${name}${archived ? " · 已归档" : ""}`}
+												title={`${title} · ${name} · ${relativeTime(timeOf(conversation))}${archived ? " · 已归档" : ""}`}
+												onClick={() => {
+													if (archived) {
+														store.showToast("已归档会话不可打开，请先取消归档。");
+														return;
+													}
+													if (!active) store.switchTo(conversation.id);
+													if (!state.desktop) state.set(true, true);
+												}}
+											>
+												<span className="si-rail-char" aria-hidden="true">
+													{initialOf(conversation.title)}
+												</span>
+												<span className="si-title">{title}</span>
+												{live && <span className="si-live" title="运行中" />}
+												{archived ? (
+													<span className="si-archived">已归档</span>
+												) : (
+													<span className="si-time">{relativeTime(timeOf(conversation))}</span>
+												)}
+											</button>
+											<span className="session-actions">
+												{archived ? (
+													<button
+														type="button"
+														className="session-action"
+														title="取消归档"
+														aria-label={`取消归档：${title}`}
+														onClick={() => {
+															void store.unarchiveConversation(conversation.id).catch((error) => store.showError(error));
+														}}
+													>
+														<UnarchiveIcon />
+													</button>
+												) : (
+													<button
+														type="button"
+														className="session-action"
+														title="归档会话"
+														aria-label={`归档会话：${title}`}
+														onClick={() => store.requestArchive(conversation)}
+													>
+														<ArchiveIcon />
+													</button>
+												)}
 												<button
 													type="button"
-													className="session-main"
-													title={conversation.title ?? "新对话"}
-													onClick={() => {
-														if (!active) store.switchTo(conversation.id);
-														if (!state.desktop) state.set(true, true);
-													}}
-												>
-													<span className="si-rail-char" aria-hidden="true">
-														{initialOf(conversation.title)}
-													</span>
-													<span className="si-title-row">
-														<span className="si-title">{conversation.title ?? "新对话"}</span>
-														{live && <span className="si-live" title="运行中" />}
-													</span>
-													<span className="si-meta">
-														<span className={`si-agent tint-${tint}`}>{initialOf(name)}</span>
-														<span className="si-meta-text">
-															{live ? "正在运行" : `${name} · ${relativeTime(timeOf(conversation))}`}
-														</span>
-													</span>
-												</button>
-												<button
-													type="button"
-													className="session-delete"
+													className="session-action danger"
 													title="删除会话"
-													aria-label={`删除会话：${conversation.title ?? "新对话"}`}
-													onClick={() => store.openConfirm(conversation)}
+													aria-label={`删除会话：${title}`}
+													onClick={() => store.openDeleteConfirm(conversation)}
 												>
 													<TrashIcon />
 												</button>
-											</li>
-										);
-									})}
-								</ul>
-							</div>
-						))}
+											</span>
+										</li>
+									);
+								})}
+							</ul>
+						</div>
 					</div>
 
 					<div className="sidebar-foot">
@@ -367,29 +589,24 @@ const Sidebar = memo(function Sidebar({
 									{connText}
 								</small>
 							</span>
-							<div className="foot-actions">
-								<button id="skills-open" className="icon-btn subtle" type="button" title="技能" aria-label="管理技能" onClick={onOpenSkills}>
-									<SkillIcon />
-								</button>
+							<span className="foot-actions">
 								<button
 									id="theme-toggle"
 									className="icon-btn subtle"
 									type="button"
 									data-pref={themePref}
-									title={`主题：${themePref === "light" ? "浅色" : themePref === "dark" ? "深色" : "跟随系统"}`}
-									aria-label={`主题：${themePref === "light" ? "浅色" : themePref === "dark" ? "深色" : "跟随系统"}，点击切换`}
+									title={`${themeTitle}，点击切换`}
+									aria-label={`${themeTitle}，点击切换`}
 									onClick={() => setThemePref(cycleTheme())}
 								>
-									<span className={themePref === "light" ? "icon-light" : themePref === "dark" ? "icon-dark" : "icon-system"}>
-										{themePref === "light" ? <SunIcon /> : themePref === "dark" ? <MoonIcon /> : <SystemIcon />}
-									</span>
+									{themePref === "light" ? <SunIcon /> : themePref === "dark" ? <MoonIcon /> : <SystemIcon />}
 								</button>
 								{app.authRequired && (
 									<button id="logout" className="icon-btn subtle" type="button" title="退出登录" aria-label="退出登录" onClick={() => store.logout()}>
 										<LogoutIcon />
 									</button>
 								)}
-							</div>
+							</span>
 						</div>
 					</div>
 				</div>
@@ -401,20 +618,20 @@ const Sidebar = memo(function Sidebar({
 // —— 欢迎页 ——
 
 function Welcome({ blank, onNew }: { blank: boolean; onNew: () => void }): ReactNode {
-	const app = useApp();
-	const preset = presetOf(app, app.preset);
-	const name = preset?.name ?? "Stella";
-	const tint = tintFor(preset?.id);
 	return (
 		<div className="welcome">
-			<div className={`welcome-mark tint-${tint}`}>{initialOf(name)}</div>
-			<div className="welcome-eyebrow">{blank ? "Stella · Ready" : `${name} · Ready`}</div>
+			<div className="welcome-heading">
+				<span className="welcome-mark" aria-hidden="true">
+					<StarIcon width={13} height={13} />
+				</span>
+				<h1 className="welcome-title">今天，想做点什么？</h1>
+			</div>
 			{blank ? (
 				<button type="button" className="btn btn-md btn-primary hero-new" onClick={onNew}>
-					新建会话
+					新会话
 				</button>
 			) : (
-				<ComposerSeat />
+				<ComposerSeat hero />
 			)}
 		</div>
 	);
@@ -433,9 +650,18 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const columnRef = useRef<HTMLDivElement>(null);
 	const followingRef = useRef(true);
+	const [view, setView] = useState<"chat" | "context">("chat");
+
+	const heroMode = app.heroEmpty || app.blank;
+
+	// 切换会话回到对话 Tab
+	useEffect(() => {
+		setView("chat");
+	}, [app.conversationId, heroMode]);
 
 	// scroll follow：意图（nearBottom 阈值）与内容增长分离
 	useEffect(() => {
+		if (view !== "chat") return;
 		const scroller = scrollerRef.current;
 		const column = columnRef.current;
 		if (scroller === null || column === null) return;
@@ -451,7 +677,7 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 			scroller.removeEventListener("scroll", onScroll);
 			observer.disconnect();
 		};
-	}, [app.conversationId, app.heroEmpty, app.blank]);
+	}, [app.conversationId, heroMode, view]);
 
 	// 自己发送 / 切换会话：立即贴底
 	useEffect(() => {
@@ -480,20 +706,8 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 		});
 	}, [app.busy]);
 
-	const heroMode = app.heroEmpty || app.blank;
 	const current = app.conversations.find((conversation) => conversation.id === app.conversationId);
-	const preset = presetOf(app, app.preset);
-	const model = app.workspace?.model;
-	const title = app.blank ? "Stella" : current?.title ?? "新对话";
-	const subtitle = app.blank
-		? "万用日常型助手"
-		: [
-				presetOf(app, current?.preset ?? app.preset)?.name ?? "默认预设",
-				model === null || model === undefined ? "" : store.displayNameOf(model),
-				relativeTime(current === undefined ? undefined : timeOf(current)),
-			]
-				.filter((part): part is string => part !== undefined && part.length > 0)
-				.join(" · ");
+	const title = app.blank ? "新会话" : current?.title ?? "新会话";
 
 	const newConversation = (): void => {
 		void store.createConversation().catch((error) => store.showError(error));
@@ -501,59 +715,65 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 
 	return (
 		<section id="center" className="center-col">
-			<header id="chat-header" className="topbar">
-				<button
-					id="menu-toggle"
-					className="icon-btn mobile-menu"
-					type="button"
-					aria-label={sidebar.collapsed ? "打开会话列表" : "关闭会话列表"}
-					aria-expanded={!sidebar.collapsed}
-					aria-controls="sidebar"
-					onClick={() => sidebar.set(!sidebar.collapsed, true)}
-				>
-					<MenuIcon />
-				</button>
-				<div className="topbar-title">
-					<div className="session-title-row">
-						<h1 id="chat-title" className="session-title" title={title}>
-							{title}
-						</h1>
-						<span className={`status-pill${app.busy ? " live" : ""}`}>
-							<span className="dot" />
-							{app.blank ? "本地" : app.busy ? "运行中" : "空闲"}
-						</span>
-					</div>
-					<div className="session-sub" title={subtitle}>
-						{subtitle}
+			<header id="chat-header" className={`topbar${heroMode ? " topbar-hero" : ""}`}>
+				<div className="topbar-head">
+					<button
+						id="menu-toggle"
+						className="icon-btn mobile-menu"
+						type="button"
+						aria-label={sidebar.collapsed ? "打开会话列表" : "关闭会话列表"}
+						aria-expanded={!sidebar.collapsed}
+						aria-controls="sidebar"
+						onClick={() => sidebar.set(!sidebar.collapsed, true)}
+					>
+						<MenuIcon />
+					</button>
+					{!heroMode && (
+						<div className="topbar-title">
+							<h1 id="chat-title" className="session-title" title={title}>
+								{title}
+							</h1>
+							<PresetMode variant="header" presetId={current?.preset ?? app.preset} />
+						</div>
+					)}
+					<div className="topbar-actions">
+						{app.conversationId !== undefined && (
+							<button
+								id="details-toggle"
+								className="icon-btn"
+								type="button"
+								aria-label={details.open ? "关闭会话详情" : "打开会话详情"}
+								aria-expanded={details.open}
+								title="会话详情"
+								onClick={details.toggle}
+							>
+								<PanelIcon />
+							</button>
+						)}
 					</div>
 				</div>
-				<div className="topbar-actions">
-					{app.conversationId !== undefined && (
+				{!heroMode && (
+					<div className="header-tabs" role="tablist" aria-label="会话视图">
 						<button
-							id="details-toggle"
-							className="icon-btn"
 							type="button"
-							aria-label={details.open ? "关闭会话详情" : "打开会话详情"}
-							aria-expanded={details.open}
-							title="会话详情"
-							onClick={details.toggle}
+							role="tab"
+							aria-selected={view === "chat"}
+							className={`header-tab${view === "chat" ? " active" : ""}`}
+							onClick={() => setView("chat")}
 						>
-							<PanelIcon />
+							对话
 						</button>
-					)}
-					{current !== undefined && (
 						<button
-							id="conversation-delete"
-							className="icon-btn"
 							type="button"
-							aria-label="删除会话"
-							title="删除会话"
-							onClick={() => store.openConfirm(current)}
+							role="tab"
+							aria-selected={view === "context"}
+							className={`header-tab${view === "context" ? " active" : ""}`}
+							onClick={() => setView("context")}
 						>
-							<TrashIcon />
+							上下文
 						</button>
-					)}
-				</div>
+					</div>
+				)}
 			</header>
 
 			<div id="scroll-body" className="chat-scroll" ref={scrollerRef}>
@@ -561,6 +781,10 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 					<div id="hero" className="hero">
 						<Welcome blank={app.blank} onNew={newConversation} />
 					</div>
+				) : view === "context" ? (
+					<main id="context" className="messages context-page" tabIndex={-1}>
+						<ContextView />
+					</main>
 				) : (
 					<>
 						<main id="messages" className="messages" tabIndex={-1} aria-live="polite">
@@ -707,12 +931,12 @@ function Shell(): ReactNode {
 
 function ConfirmDialog(): ReactNode {
 	const app = useApp();
-	const target = app.confirmTarget;
+	const request = app.confirm;
 	const cancelRef = useRef<HTMLButtonElement>(null);
 	const restoreRef = useRef<HTMLElement | null>(null);
 
 	useEffect(() => {
-		if (target !== null) {
+		if (request !== null) {
 			restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			cancelRef.current?.focus();
 			return;
@@ -720,10 +944,10 @@ function ConfirmDialog(): ReactNode {
 		const back = restoreRef.current;
 		restoreRef.current = null;
 		back?.focus();
-	}, [target]);
+	}, [request]);
 
 	useEffect(() => {
-		if (target === null) return;
+		if (request === null) return;
 		const onKey = (event: KeyboardEvent): void => {
 			if (event.key === "Escape") {
 				event.preventDefault();
@@ -732,36 +956,45 @@ function ConfirmDialog(): ReactNode {
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [target]);
+	}, [request]);
 
-	if (target === null) return null;
+	if (request === null) return null;
+	const target = request.target;
+	const archiving = request.action === "archive";
+	const title = sessionTitle(target);
 	return (
 		<div id="confirm" className="modal-root">
 			<div className="modal-mask" onClick={() => store.closeConfirm()} />
 			<div id="confirm-card" className="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
 				<div className="modal-header">
 					<h3 id="confirm-title" className="modal-title">
-						删除会话
+						{archiving ? "停止并归档" : "删除会话"}
 					</h3>
 				</div>
 				<p id="confirm-text" className="modal-desc">
-					{`删除会话「${target.title ?? "新对话"}」？该会话的消息将不再显示。`}
+					{archiving
+						? `「${title}」正在运行。归档会先停止运行（已生成的内容保留），之后可在会话筛选「显示已归档」中取消归档恢复。`
+						: `删除会话「${title}」？删除是永久隐藏，不提供恢复入口；该会话的消息将不再显示。`}
 				</p>
 				<div className="modal-footer">
 					<button ref={cancelRef} id="confirm-cancel" className="btn btn-md btn-ghost" type="button" onClick={() => store.closeConfirm()}>
 						取消
 					</button>
 					<button
-						id="confirm-delete"
-						className="btn btn-md btn-danger"
+						id="confirm-action"
+						className={`btn btn-md ${archiving ? "btn-primary" : "btn-danger"}`}
 						type="button"
 						onClick={() => {
 							const id = target.id;
 							store.closeConfirm();
-							void store.deleteConversation(id).catch((error) => store.showError(error));
+							if (archiving) {
+								void store.archiveConversation(id).catch((error) => store.showError(error));
+							} else {
+								void store.deleteConversation(id).catch((error) => store.showError(error));
+							}
 						}}
 					>
-						删除
+						{archiving ? "停止并归档" : "删除"}
 					</button>
 				</div>
 			</div>

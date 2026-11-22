@@ -1,0 +1,199 @@
+/* ============================================================
+   Context · 中栏「上下文」页：系统提示词与工具声明
+   ------------------------------------------------------------
+   读取的是模型请求的前缀，不是对话正文：系统提示词原样展示，
+   两张卡片（系统提示词 / 工具）沿用详情栏的描边与圆角。
+   ============================================================ */
+
+.context-page {
+	padding-top: 24px;
+}
+
+.ctx-column {
+	gap: 16px;
+}
+
+.ctx-card {
+	border: 0.5px solid var(--line);
+	border-radius: 16px;
+	background: var(--surface);
+	box-shadow: var(--shadow-sm);
+	overflow: hidden;
+}
+
+.ctx-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 16px;
+	border-bottom: 0.5px solid var(--line-soft);
+}
+
+.ctx-card-title {
+	margin: 0;
+	color: var(--ink-2);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.ctx-card-tools {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+}
+
+/* 详情栏的 .tag 为了窄栏会截断；这里的标签很短，不需要省略号。 */
+.ctx-card .tag {
+	max-width: none;
+}
+
+/* 带文字的卡片操作（复制 / 重试）：不复用消息操作行的图标按钮，避免文字被挤成竖排。 */
+.ctx-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	gap: 4px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: var(--ink-4);
+	font-size: 11.5px;
+	white-space: nowrap;
+	transition: background var(--transition) ease, color var(--transition) ease;
+}
+
+.ctx-action:hover {
+	background: var(--surface-hover);
+	color: var(--ink-3);
+}
+
+.ctx-action svg {
+	flex: none;
+	width: 13px;
+	height: 13px;
+}
+
+.ctx-prompt {
+	margin: 0;
+	padding: 14px 16px 18px;
+	color: var(--ink-2);
+	/* 西文用等宽、汉字回落界面同款无衬线：纯 --font-mono 会让汉字落到系统默认的宋体类字体。 */
+	font-family: "SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, "Liberation Mono", Menlo,
+		var(--font-sans);
+	font-size: 12px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ctx-card .empty-note {
+	padding: 14px 16px 16px;
+}
+
+.ctx-tools {
+	display: flex;
+	flex-direction: column;
+}
+
+.ctx-tool + .ctx-tool {
+	border-top: 0.5px solid var(--line-soft);
+}
+
+.ctx-tool-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 16px;
+	cursor: pointer;
+	list-style: none;
+}
+
+.ctx-tool-head::-webkit-details-marker {
+	display: none;
+}
+
+.ctx-tool-head:hover {
+	background: var(--surface-2);
+}
+
+.ctx-tool-chev {
+	flex: none;
+	display: inline-flex;
+	color: var(--ink-5);
+	transition: transform var(--transition) var(--ease);
+}
+
+.ctx-tool[open] .ctx-tool-chev {
+	transform: rotate(90deg);
+}
+
+.ctx-tool-name {
+	flex: none;
+	color: var(--ink-2);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.ctx-tool-preview {
+	flex: 1;
+	min-width: 0;
+	color: var(--ink-4);
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ctx-tool-body {
+	padding: 0 16px 16px 36px;
+}
+
+.ctx-tool-desc {
+	margin: 0;
+	color: var(--ink-3);
+	font-size: 12.5px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+}
+
+.ctx-tool-label {
+	margin: 12px 0 6px;
+	color: var(--ink-4);
+	font-size: 11px;
+	letter-spacing: 0.02em;
+}
+
+.ctx-tool-params {
+	margin: 0;
+	padding: 12px;
+	border-radius: 10px;
+	background: var(--surface-2);
+	color: var(--ink-2);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ctx-error {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 12px 14px;
+	border: 0.5px solid var(--line);
+	border-radius: 12px;
+	background: var(--surface);
+	color: var(--ink-3);
+	font-size: 12.5px;
+}
+
+@media (max-width: 900px) {
+	.ctx-tool-body {
+		padding-left: 16px;
+	}
+}

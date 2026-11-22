@@ -1,8 +1,8 @@
 # 外观转向纸感工作台，放弃 DSH 像素复刻
 
-> **Status: 已采纳（accepted）**。取代 [ADR-0003](0003-react-frontend-kernel.md) 中「观感层与 dsh 逐项对齐」的验收基准；渲染内核（React 18 + 每 key 订阅 + 增量 Markdown）不变。
+> **Status: 已取代（superseded by [ADR-0009](0009-modern-workbench-redesign.md)）**。本 ADR 记录历史决策；当前观感基准见 ADR-0009。原文中「取代 ADR-0003 观感基准」的效力随之转由 ADR-0009 承担，渲染内核条款不变。
 
-Stella 的 Web 外观从 DeepSeek Harness（dsh）复刻改为「纸感工作台」：纸白 / 墨色 / 苔绿 / 暖沙的低饱和配色，Instrument Serif + Inter 的编辑感排版，三栏布局（侧栏 / 对话 / 详情栏）与 3% 纸纹。蓝本是 `D:/Workspace/deepseek-max` 的 Aria 演示（浅色、纸感、克制的多会话 Agent 工作台），本 ADR 记录为什么换、换到什么程度、以及刻意不做什么。
+Stella 的 Web 外观从 DeepSeek Harness（dsh）复刻改为「纸感工作台」：纸白 / 墨色 / 苔绿 / 暖沙的低饱和配色，Instrument Serif + Inter 的编辑感排版，三栏布局（侧栏 / 对话 / 详情栏）与 3% 纸纹。蓝本是 dsh 自带的 Aria 演示（浅色、纸感、克制的多会话 Agent 工作台），本 ADR 记录为什么换、换到什么程度、以及刻意不做什么。
 
 ## 为什么换
 

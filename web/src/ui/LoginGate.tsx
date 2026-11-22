@@ -3,8 +3,8 @@
  *
  * 前端没有路由库，所以它不是一条路由，而是 App 顶部的一个状态分支（ADR-0004）。
  * 输入框是密码类型：密钥会被粘贴进来，不该在屏幕上留痕；回车即可提交。
- * 文案面向使用者：先说清「这是什么、怎么进」（hint），部署细节退到更淡的脚注
- * （footnote，写给自部署的人），不把 `.env` / 环境变量摆到第一屏。
+ * 文案面向使用者，只说清「这是什么、怎么进」；**不**在页面上透露密钥存在哪里
+ * （`.env` / `STELLA_TOKEN` 一律不出现）：登录页公网可访问，写上等于给攻击者发说明书。
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { store } from "../store/app-store";
@@ -48,9 +48,8 @@ export function LoginGate(): ReactNode {
 					</span>
 					<span>Stella</span>
 				</div>
-				<div className="auth-eyebrow">私人空间</div>
 				<h1 className="auth-title">欢迎回来</h1>
-				<p className="auth-hint">Stella 是你的私人助手，输入登录密钥就能进入。</p>
+				<p className="auth-hint">Stella 助手</p>
 				<input
 					ref={inputRef}
 					className="auth-input"
@@ -72,10 +71,6 @@ export function LoginGate(): ReactNode {
 						{message}
 					</p>
 				)}
-				<p className="auth-footnote">
-					不知道密钥？问一下部署 Stella 的人。自己部署的话，它在服务端 <code>.env</code> 的{" "}
-					<code>STELLA_TOKEN</code>。
-				</p>
 			</div>
 		</form>
 	);

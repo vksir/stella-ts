@@ -46,4 +46,22 @@ export function baseName(path: string): string {
 	return path.split(/[\\/]/).filter((part) => part.length > 0).pop() ?? "";
 }
 
+/** 界面上的工作区名：末段首字母大写（仅展示，不改变真实路径）。 */
+export function displayBaseName(path: string): string {
+	const name = baseName(path);
+	const chars = Array.from(name);
+	if (chars.length === 0) return "";
+	const first = chars[0]!;
+	return first >= "a" && first <= "z" ? first.toUpperCase() + chars.slice(1).join("") : name;
+}
+
+/** 第一行非空内容：折叠摘要用（思考、技能正文）。 */
+export function firstNonEmptyLine(text: string): string {
+	for (const line of text.split("\n")) {
+		const trimmed = line.trim();
+		if (trimmed.length > 0) return trimmed;
+	}
+	return "";
+}
+
 export { DAY_MS };

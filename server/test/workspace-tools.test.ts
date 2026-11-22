@@ -183,6 +183,37 @@ describe("工作目录 + 工具调用展示", () => {
 		expect(settings.custom).toBe(false);
 	});
 
+	it("新建工作区：POST 会话带 cwd 直接成为初始工作目录，非法 cwd 400", async () => {
+		const app = createApp(stella);
+		const created = await app.request("/api/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ cwd: otherDir }),
+		});
+		expect(created.status).toBe(201);
+		const { id } = (await created.json()) as { id: number };
+		const settings = await getSettings(app, id);
+		expect(settings.cwd).toBe(otherDir);
+		expect(settings.custom).toBe(true);
+
+		const filePath = join(dataDir, "not-a-dir.txt");
+		writeFileSync(filePath, "x");
+		const rejectedCases = [
+			{ cwd: "relative/path", hint: "绝对路径" },
+			{ cwd: join(otherDir, "missing"), hint: "不存在" },
+			{ cwd: filePath, hint: "不是目录" },
+		];
+		for (const rejected of rejectedCases) {
+			const response = await app.request("/api/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ cwd: rejected.cwd }),
+			});
+			expect(response.status).toBe(400);
+			expect(((await response.json()) as { error: string }).error).toContain(rejected.hint);
+		}
+	});
+
 	it("修改：PUT 新目录后 GET 反映新值，后续工具调用立即落在新目录", async () => {
 		const app = createApp(stella);
 		const id = await newConversation(app);

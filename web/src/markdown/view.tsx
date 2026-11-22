@@ -22,6 +22,9 @@ import type {
 	Text,
 } from "mdast";
 import { highlightCode, highlightStreaming, isSupportedLang } from "./highlight";
+import { LocalImage } from "./local-image";
+import { isLocalImagePath } from "../api";
+import { copyText } from "../platform";
 import { StreamingHighlightSession } from "./streaming-highlight";
 
 // —— 图标 ——
@@ -108,7 +111,14 @@ function renderInline(nodes: readonly PhrasingContent[] | undefined, keyBase = "
 				);
 			}
 			case "image": {
-				// 图片降级为链接（聊天场景不出图）
+				// 本机绝对路径出图（截图、二维码）；其他一律降级为链接。
+				if (isLocalImagePath(node.url)) {
+					return (
+						<span key={key} className="md-img">
+							<LocalImage path={node.url} alt={node.alt ?? undefined} />
+						</span>
+					);
+				}
 				const href = safeHref(node.url);
 				if (href === undefined) return <span key={key}>{node.alt ?? node.url}</span>;
 				return (
@@ -186,8 +196,7 @@ function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: bo
 						className="code-tool"
 						title={copied ? "已复制" : "复制代码"}
 						onClick={() => {
-							void navigator.clipboard
-								.writeText(node.value)
+							void copyText(node.value)
 								.then(() => {
 									setCopied(true);
 									return new Promise((resolve) => setTimeout(resolve, 1500));

@@ -1,0 +1,1053 @@
+/* ============================================================
+   Chat · 消息流、Markdown、工具、思考、状态与空状态
+   ============================================================ */
+
+.chat-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	display: flex;
+	flex-direction: column;
+	/* 程序化贴底必须即时：切到长会话时原地跳到底部，不能从开头演一段滚动动画。 */
+	scroll-behavior: auto;
+	scrollbar-gutter: stable;
+	overscroll-behavior: contain;
+	container-type: inline-size;
+}
+
+.messages {
+	flex: 1 0 auto;
+	width: 100%;
+	/* 文本列 = --chat-max；两侧 32px 是滚动区留白，与 dsh 的 scroll padding 一致。 */
+	max-width: calc(var(--chat-max) + 64px);
+	margin: 0 auto;
+	padding: 18px 32px 12px;
+}
+
+.column {
+	position: relative;
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+}
+
+.flow-item {
+	min-width: 0;
+	margin-top: 28px;
+}
+
+.flow-item:first-child {
+	margin-top: 0;
+}
+
+.flow-placeholder {
+	color: var(--ink-4);
+	font-size: 12.5px;
+}
+
+/* 同一回合的工具 / 思考是一组流水：所有相邻间距统一取 8px（卡片之间 6px）。
+   用户消息后的第一组例外，留 24px 把提问和工具流水分开。 */
+.flow-item.tool-only {
+	margin-top: 8px;
+}
+
+.flow-item.tool-only:first-child {
+	margin-top: 0;
+}
+
+.msg.user + .flow-item.tool-only {
+	margin-top: 16px;
+}
+
+/* tool-only 之后的任何条目都跟同一组流水走，不再按条目类型跳到 28px。 */
+.flow-item.tool-only + .flow-item {
+	margin-top: 8px;
+}
+
+/* 没有思考、只有工具卡的条目：tool-stack 的 margin-top 会穿透到条目外，补回 0。 */
+.flow-item.tool-only .tool-stack:first-child {
+	margin-top: 0;
+}
+
+/* 只有以思考开头的回答才算流水的一部分；否则工具卡之后仍是消息间距。 */
+.flow-item.tool-only + .flow-item.msg.agent:not(:has(> .msg-main > .msg-body > .thinking:first-child)) {
+	margin-top: 28px;
+}
+
+/* 上一条回答以工具卡收尾、下一条以思考开头：同一回合的延续，跟流水走。 */
+.flow-item.msg.agent:has(> .msg-main > .msg-body > .tool-stack:last-child)
+	+ .flow-item.msg.agent:has(> .msg-main > .msg-body > .thinking:first-child) {
+	margin-top: 8px;
+}
+
+/* 消息底部自带常显的操作行（时间 + 复制），消息间距只需再补一点呼吸。 */
+.flow-item.msg {
+	margin-top: 16px;
+}
+
+/* 收尾回答内部：思考与正文之间拉开一档，读作“过程 → 结论”。 */
+.flow-item.msg.agent[data-finale="true"] .msg-body > .thinking {
+	margin-bottom: 16px;
+}
+
+/* 思考头与工具卡之间只留一条细缝，不再各带 14px 间距。 */
+.flow-item.tool-only .thinking {
+	margin-top: 0;
+	margin-bottom: 0;
+}
+
+.flow-item.tool-only .tool-stack {
+	margin-top: 8px;
+	margin-bottom: 0;
+}
+
+.column.trace {
+	gap: 2px;
+}
+
+/* ---------- 用户消息 ---------- */
+
+.msg.user {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	/* 技能行与用户文字之间留一档，不然两行贴成一块。 */
+	gap: 10px;
+	position: relative;
+}
+
+.bubble {
+	max-width: min(78%, 680px);
+	padding: 10px 16px;
+	border-radius: 20px;
+	background: var(--user-bubble);
+	color: var(--user-ink);
+	font-size: 14px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	box-shadow: 0 0.5px 1px rgba(15, 17, 21, 0.025);
+}
+
+/* ---------- 助手消息 ---------- */
+
+.msg.agent {
+	display: block;
+	position: relative;
+}
+
+.msg-main {
+	min-width: 0;
+	width: 100%;
+}
+
+.msg-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 24px;
+	margin-bottom: 6px;
+}
+
+.msg-status {
+	color: var(--ink-4);
+	white-space: nowrap;
+}
+
+.msg-status.live {
+	color: var(--accent);
+}
+
+.msg-body {
+	color: var(--ink-2);
+	font-size: 14px;
+	line-height: 1.7;
+}
+
+/* ---------- 消息操作 ---------- */
+
+/* 常显的一行，骨架照 dsh：28px 高、8px 间距，时间与用量都是普通文字，
+   复制是一个 26px 的图标按钮。用户消息把时间放开头，助手消息放末尾。 */
+.msg-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	margin-top: 8px;
+	color: var(--ink-4);
+	font-size: 13px;
+}
+
+.msg.user .msg-actions {
+	justify-content: flex-end;
+}
+
+.msg-stamp {
+	color: var(--ink-4);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* token 用量：小图标 + 紧凑数字，跟着操作行的字色走，不做成代码 chip。 */
+.msg-tokens {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--ink-4);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.msg-tokens svg {
+	flex: none;
+}
+
+/* 中断标记：一条安静的标签，替代原先的「已中断」状态文字。 */
+.msg-stopped {
+	padding: 0 7px;
+	border-radius: 6px;
+	background: var(--surface-2);
+	color: var(--ink-4);
+	font-size: 12px;
+	line-height: 20px;
+}
+
+.action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	color: var(--ink-4);
+	transition: background var(--transition) ease, color var(--transition) ease;
+}
+
+.action svg {
+	width: 16px;
+	height: 16px;
+}
+
+.action:hover {
+	background: var(--surface-hover);
+	color: var(--ink-2);
+}
+
+/* ---------- 思考块（技能卡 / 工具卡通用折叠语义） ---------- */
+
+.thinking {
+	margin: 4px 0 14px;
+	border: 0.5px solid var(--line);
+	border-radius: 12px;
+	background: var(--surface-2);
+	overflow: hidden;
+}
+
+.thinking-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 34px;
+	padding: 0 12px;
+	color: var(--ink-3);
+	font-size: 12.5px;
+	cursor: pointer;
+	list-style: none;
+}
+
+.thinking-head::-webkit-details-marker {
+	display: none;
+}
+
+.thinking-head:hover {
+	color: var(--ink-2);
+}
+
+.thinking-label {
+	flex: none;
+	font-weight: 500;
+}
+
+.thinking-preview {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ink-4);
+	font-size: 12px;
+}
+
+.thinking-status {
+	flex: none;
+	color: var(--ink-4);
+}
+
+.thinking-chev {
+	margin-left: auto;
+	display: grid;
+	place-items: center;
+	color: var(--ink-4);
+	transition: transform var(--transition) ease;
+}
+
+.thinking[open] .thinking-chev {
+	transform: rotate(90deg);
+}
+
+.thinking-body {
+	max-height: 300px;
+	overflow-y: auto;
+	padding: 0 14px 12px;
+	color: var(--ink-3);
+	font-size: 13px;
+	line-height: 1.68;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* 助手正文里的第一块思考贴齐消息顶部，后续块与正文 / 工具卡都留 8px。 */
+.msg-body > .thinking {
+	margin-top: 0;
+	margin-bottom: 8px;
+}
+
+.msg-body > .tool-stack {
+	margin-top: 8px;
+	margin-bottom: 0;
+}
+
+/* ---------- 工具卡 ---------- */
+
+.tool-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 14px 0 4px;
+}
+
+.tool {
+	border: 0.5px solid var(--line);
+	border-radius: 12px;
+	background: var(--surface);
+	overflow: hidden;
+	transition: border-color var(--transition) ease, background var(--transition) ease;
+}
+
+.tool:hover {
+	border-color: var(--line-strong);
+}
+
+.tool-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 34px;
+	padding: 0 12px;
+	color: var(--ink-2);
+	font-size: 12.5px;
+	cursor: pointer;
+	list-style: none;
+}
+
+.tool-head::-webkit-details-marker {
+	display: none;
+}
+
+.tool-head:hover {
+	background: var(--surface-hover);
+}
+
+.tool-ico {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+}
+
+.tool-icon-running {
+	display: grid;
+	place-items: center;
+	color: var(--accent);
+	animation: spin 1s linear infinite;
+}
+
+.tool-icon-done {
+	display: grid;
+	place-items: center;
+	color: var(--success);
+}
+
+.tool-icon-error {
+	display: grid;
+	place-items: center;
+	color: var(--danger);
+}
+
+.tool-icon-pending {
+	display: grid;
+	place-items: center;
+	color: var(--ink-4);
+}
+
+.tool-label {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--ink-2);
+}
+
+.tool-detail {
+	flex: 1;
+	min-width: 0;
+	color: var(--ink-4);
+	font-size: 12.5px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tool-detail[data-streaming] {
+	background: linear-gradient(
+		90deg,
+		var(--ink-4) 0%,
+		var(--ink-5) 45%,
+		var(--ink-4) 90%
+	);
+	background-size: 200% 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	animation: shimmer 1.8s linear infinite;
+}
+
+.tool-status {
+	flex: none;
+	color: var(--ink-4);
+	font-size: 11.5px;
+}
+
+.tool-status.is-error {
+	color: var(--danger);
+}
+
+.tool-disclosure {
+	flex: none;
+	display: grid;
+	place-items: center;
+	color: var(--ink-4);
+	transition: transform var(--transition) ease;
+}
+
+.tool[open] .tool-disclosure {
+	transform: rotate(90deg);
+}
+
+.tool-body {
+	padding: 0 12px 12px;
+	border-top: 0.5px solid var(--line);
+}
+
+.tool-section {
+	margin: 12px 0 6px;
+	color: var(--ink-4);
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.tool-body pre {
+	margin: 0;
+	padding: 10px 12px;
+	max-height: 320px;
+	overflow: auto;
+	border-radius: 8px;
+	background: var(--surface-2);
+	color: var(--ink-2);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tool-body pre.is-error {
+	color: var(--danger);
+	background: var(--danger-soft);
+}
+
+/* ---------- 技能卡 ---------- */
+
+/* 与工具卡同一骨架（.tool + .tool-head），靠靛紫底色与描边把它单独认出来：
+   这是「加载了一个技能」，不是一次普通工具调用。摘要栏只放技能名。 */
+.skill-card {
+	border-color: var(--skill-line);
+	background: var(--skill-bg);
+}
+
+.skill-card .tool-head {
+	color: var(--skill-ink);
+}
+
+.skill-card .tool-head:hover {
+	background: var(--skill-hover);
+}
+
+.skill-card .tool-ico {
+	color: var(--skill-ink);
+}
+
+.skill-card-kind {
+	font-family: var(--font-sans);
+	font-weight: 500;
+	color: var(--skill-ink);
+}
+
+.skill-card-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ink);
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.skill-card .tool-disclosure {
+	color: var(--skill-ink);
+}
+
+.skill-card-body {
+	border-top-color: var(--skill-line);
+}
+
+/* 展开的正文跟卡片同一块底：不再套一个白底的代码块，否则淡紫卡片里出现
+   一块白斑，和描边对不上。字体也回到界面的 sans（`.tool-body pre` 的 mono
+   会让中文落到别的字体上）。选择器带 .tool-body 才盖得住那条规则。 */
+.skill-card .tool-body pre {
+	margin: 0;
+	padding: 10px 0 0;
+	max-height: 320px;
+	overflow: auto;
+	border-radius: 0;
+	background: none;
+	color: var(--ink-3);
+	font-family: var(--font-sans);
+	font-size: 12.5px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ---------- 运行中 ---------- */
+
+.running {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 26px;
+	color: var(--ink-4);
+	font-size: 13px;
+}
+
+.running-content {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.running-content::before {
+	content: "";
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent);
+	animation: pulseDot 1.6s ease-in-out infinite;
+}
+
+.running-text {
+	color: var(--ink-4);
+}
+
+.running-bar {
+	width: 64px;
+	height: 2px;
+	border-radius: 99px;
+	background: linear-gradient(90deg, transparent, var(--accent), transparent);
+	background-size: 200% 100%;
+	animation: shimmer 1.4s linear infinite;
+}
+
+/* ---------- 通知 / 错误 / 翻页 ---------- */
+
+.turn-notice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 7px 10px;
+	border-radius: 8px;
+	background: var(--surface-2);
+	color: var(--ink-4);
+	font-size: 12px;
+}
+
+.turn-notice summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	cursor: pointer;
+	list-style: none;
+}
+
+.turn-notice summary::-webkit-details-marker {
+	display: none;
+}
+
+.turn-notice-hint {
+	margin-left: auto;
+	color: var(--ink-4);
+}
+
+.turn-notice-body {
+	margin-top: 8px;
+	color: var(--ink-3);
+	line-height: 1.65;
+	white-space: pre-wrap;
+}
+
+.turn-error {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 12px 14px;
+	border: 0.5px solid color-mix(in srgb, var(--danger) 28%, transparent);
+	border-radius: 12px;
+	background: var(--danger-soft);
+}
+
+.error-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	margin-top: 6px;
+	border-radius: 50%;
+	background: var(--danger);
+}
+
+.turn-error-copy {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.turn-error-title {
+	color: var(--danger);
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.turn-error-message {
+	color: var(--ink-3);
+	font-size: 12px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+
+.error-retry {
+	flex: none;
+	height: 26px;
+	padding: 0 10px;
+	border: 0.5px solid color-mix(in srgb, var(--danger) 34%, transparent);
+	border-radius: 7px;
+	color: var(--danger);
+	font-size: 12px;
+	transition: background var(--transition) ease;
+}
+
+.error-retry:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+
+.stopped-line {
+	color: var(--ink-4);
+	font-size: 12px;
+	text-align: center;
+}
+
+.load-earlier {
+	display: flex;
+	justify-content: center;
+	margin-top: 20px;
+}
+
+.load-earlier button {
+	height: 28px;
+	padding: 0 12px;
+	border: 0.5px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface);
+	color: var(--ink-4);
+	font-size: 12px;
+	transition: background var(--transition) ease, color var(--transition) ease;
+}
+
+.load-earlier button:hover {
+	background: var(--surface-2);
+	color: var(--ink-2);
+}
+
+/* ---------- 空状态 / 欢迎页 ---------- */
+
+.hero {
+	flex: 1 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 32px 28px 8vh;
+}
+
+.welcome {
+	width: 100%;
+	max-width: var(--composer-max);
+	margin: auto;
+	text-align: center;
+}
+
+/* 与 dsh 的「logo + 标题 + 版本徽标」同一行 */
+.welcome-heading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 12px;
+	flex-wrap: wrap;
+	margin-bottom: 24px;
+}
+
+.welcome-mark {
+	width: 36px;
+	height: 36px;
+	display: grid;
+	place-items: center;
+	border-radius: 11px;
+	background: var(--ink);
+	color: var(--bg);
+	box-shadow: var(--shadow-sm);
+}
+
+.welcome-title {
+	margin: 0;
+	color: var(--ink);
+	font-family: var(--font-sans);
+	font-size: 30px;
+	font-weight: 600;
+	line-height: 1.25;
+	letter-spacing: -0.02em;
+}
+
+.hero-new {
+	margin-top: 24px;
+	min-width: 128px;
+}
+
+.welcome .composer-seat {
+	position: static;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	background: none;
+	text-align: left;
+}
+
+.welcome .composer-input {
+	min-height: 52px;
+}
+
+/* ---------- Markdown ---------- */
+
+.md {
+	color: var(--ink-2);
+	font-size: 14px;
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.md > :first-child {
+	margin-top: 0;
+}
+
+.md > :last-child {
+	margin-bottom: 0;
+}
+
+.md p {
+	margin: 0 0 14px;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+	margin: 28px 0 12px;
+	color: var(--ink);
+	font-weight: 600;
+	line-height: 1.35;
+	letter-spacing: -0.015em;
+}
+
+.md h1 {
+	font-size: 21px;
+}
+
+.md h2 {
+	font-size: 19px;
+}
+
+.md h3 {
+	font-size: 16px;
+}
+
+.md h4,
+.md h5,
+.md h6 {
+	font-size: 14px;
+}
+
+.md ul,
+.md ol {
+	margin: 0 0 14px;
+	padding-left: 22px;
+}
+
+.md li {
+	margin: 5px 0;
+}
+
+.md li > p {
+	margin: 0 0 6px;
+}
+
+.md li::marker {
+	color: var(--ink-4);
+}
+
+.md hr {
+	height: 0;
+	margin: 24px 0;
+	border: 0;
+	border-top: 0.5px solid var(--line-strong);
+}
+
+.md blockquote {
+	margin: 16px 0;
+	padding: 2px 0 2px 14px;
+	border-left: 2px solid var(--accent-line);
+	color: var(--ink-3);
+}
+
+.md blockquote p:last-child {
+	margin-bottom: 0;
+}
+
+.md a {
+	color: var(--accent);
+	border-bottom: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.md a:hover {
+	border-bottom-color: var(--accent);
+}
+
+.md a svg {
+	margin-right: 3px;
+	opacity: 0.65;
+	vertical-align: -1px;
+}
+
+.md strong {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.md del {
+	color: var(--ink-4);
+}
+
+.md img {
+	max-width: 100%;
+	max-height: 420px;
+	border-radius: 10px;
+}
+
+/* 本机图片（截图、二维码）：加载中与失败时占一行文字，不把布局撑开。 */
+.md-img-pending,
+.md-img-error {
+	color: var(--ink-4);
+	font-size: 12.5px;
+}
+
+.md code {
+	font-family: var(--font-mono);
+	font-size: 0.86em;
+}
+
+.md :not(pre) > code,
+.inline-code {
+	padding: 1.5px 5px;
+	border: 0.5px solid var(--line);
+	border-radius: 5px;
+	background: var(--surface-2);
+	color: var(--ink-2);
+}
+
+.md input[type="checkbox"] {
+	margin-right: 6px;
+	accent-color: var(--accent);
+}
+
+/* 代码块 */
+.code-block {
+	margin: 16px 0;
+	border: 0.5px solid var(--line);
+	border-radius: 14px;
+	background: var(--surface-2);
+	overflow: hidden;
+}
+
+.code-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: 34px;
+	padding: 0 8px 0 14px;
+	border-bottom: 0.5px solid var(--line);
+	color: var(--ink-4);
+}
+
+.code-lang {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.02em;
+	text-transform: lowercase;
+}
+
+.code-banner-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.code-tool {
+	width: 26px;
+	height: 26px;
+	display: grid;
+	place-items: center;
+	border-radius: 6px;
+	color: var(--ink-4);
+	opacity: 0;
+	transition: opacity var(--transition) ease, background var(--transition) ease,
+		color var(--transition) ease;
+}
+
+.code-block:hover .code-tool,
+.code-tool:focus-visible {
+	opacity: 1;
+}
+
+.code-tool:hover {
+	background: var(--surface-hover);
+	color: var(--ink-2);
+}
+
+.code-tool[data-on] {
+	color: var(--ink-2);
+}
+
+.code-block pre {
+	margin: 0;
+	padding: 14px 16px 16px;
+	max-height: 520px;
+	overflow: auto;
+	color: var(--ink-2);
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	line-height: 1.65;
+}
+
+.code-block pre.wrap {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.code-block pre.nowrap {
+	white-space: pre;
+}
+
+.code-block pre code {
+	font-family: inherit;
+	font-size: inherit;
+}
+
+/* shiki 双主题变量：defaultColor:false 只落 --shiki-light / --shiki-dark */
+.code-block pre code span {
+	color: var(--shiki-light);
+}
+
+html[data-theme="dark"] .code-block pre code span {
+	color: var(--shiki-dark);
+}
+
+/* 表格 */
+.table-scroll {
+	width: 100%;
+	margin: 16px 0;
+	border: 0.5px solid var(--line);
+	border-radius: 12px;
+	overflow-x: auto;
+}
+
+.table-scroll table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13.5px;
+}
+
+.table-scroll th {
+	padding: 9px 12px;
+	border-bottom: 0.5px solid var(--line);
+	background: var(--surface-2);
+	color: var(--ink-4);
+	font-size: 12px;
+	font-weight: 500;
+	text-align: left;
+	white-space: nowrap;
+}
+
+.table-scroll td {
+	padding: 9px 12px;
+	border-bottom: 0.5px solid var(--line-soft);
+	color: var(--ink-2);
+}
+
+.table-scroll tr:last-child td {
+	border-bottom: 0;
+}
+
+.table-scroll tbody tr:hover {
+	background: var(--surface-hover);
+}
+
+.table-fill {
+	width: 100%;
+}

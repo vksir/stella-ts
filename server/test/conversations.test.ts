@@ -48,6 +48,8 @@ interface ConversationSummary {
 	readonly title: string | null;
 	readonly createdAt?: number;
 	readonly updatedAt?: number;
+	/** 空白会话（尚未发首条用户消息）：前端据此隐藏与复用。 */
+	readonly blank?: boolean;
 }
 
 const ANSWER_A = "这是会话甲的回答。";
@@ -178,6 +180,8 @@ describe("会话管理：新建 / 列表 / 切换隔离 / 删除", () => {
 		const conversations = await listConversations(app);
 		expect(conversations.map((conversation) => conversation.id)).toEqual([first, second]);
 		expect(conversations[0]!.title).toBeNull(); // 未发消息：标题缺省
+		expect(conversations[0]!.blank).toBe(true); // 空白会话：不算一个真正的会话
+		expect(conversations[1]!.blank).toBe(true);
 		expect(conversations[0]!.createdAt).toBeGreaterThan(0); // 创建时间（元数据文档）
 		expect(conversations[1]!.createdAt).toBeGreaterThan(0);
 		expect(conversations[0]!.updatedAt).toBeGreaterThanOrEqual(conversations[0]!.createdAt!);
@@ -201,6 +205,7 @@ describe("会话管理：新建 / 列表 / 切换隔离 / 删除", () => {
 		expect(conversations).toHaveLength(1);
 		const chars = Array.from(longQuestion);
 		expect(conversations[0]!.title).toBe(`${chars.slice(0, 30).join("")}…`);
+		expect(conversations[0]!.blank).toBe(false); // 首条消息落定后不再是空白
 		// 最近活动时间随提交/回答推进（旧数据缺失时列表回落 createdAt）
 		expect(conversations[0]!.updatedAt).toBeGreaterThanOrEqual(before[0]!.updatedAt ?? 0);
 	});

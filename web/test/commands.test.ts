@@ -6,7 +6,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { availableCommands, matchCommands, parseCommand, slashQuery, usageOf } from "../src/store/commands";
+import {
+	availableCommands,
+	COMMANDS,
+	matchCommands,
+	parseCommand,
+	skillCommands,
+	slashQuery,
+	usageOf,
+} from "../src/store/commands";
 
 describe("slashQuery：何时弹指令菜单", () => {
 	it("刚敲下 / 时片段为空（列出全部指令）", () => {
@@ -29,8 +37,8 @@ describe("slashQuery：何时弹指令菜单", () => {
 });
 
 describe("matchCommands：过滤与排序", () => {
-	it("空片段返回全部可用指令", () => {
-		expect(matchCommands("").map((spec) => spec.name)).toEqual(["compact", "new", "stop", "skill"]);
+	it("空片段按传入顺序返回全部指令", () => {
+		expect(matchCommands("", COMMANDS).map((spec) => spec.name)).toEqual(["compact", "new", "stop", "skill"]);
 	});
 
 	it("名字前缀命中排在最前", () => {
@@ -47,13 +55,13 @@ describe("matchCommands：过滤与排序", () => {
 	});
 });
 
-describe("availableCommands：运行中才有的指令", () => {
-	it("空闲时不列 /stop", () => {
-		expect(availableCommands({ busy: false }).map((spec) => spec.name)).toEqual(["compact", "new", "skill"]);
+describe("availableCommands：菜单里出现哪些指令", () => {
+	it("空闲时不列 /stop，也不列隐藏的 /skill", () => {
+		expect(availableCommands({ busy: false }).map((spec) => spec.name)).toEqual(["compact", "new"]);
 	});
 
 	it("运行中列出 /stop", () => {
-		expect(availableCommands({ busy: true }).map((spec) => spec.name)).toEqual(["compact", "new", "stop", "skill"]);
+		expect(availableCommands({ busy: true }).map((spec) => spec.name)).toEqual(["compact", "new", "stop"]);
 	});
 });
 
@@ -84,8 +92,58 @@ describe("parseCommand：提交时拦截哪些输入", () => {
 		expect(parseCommand("hello")).toBeUndefined();
 	});
 
-	it("用法展示带参数占位", () => {
-		expect(usageOf({ name: "compact", args: "[说明]", description: "" })).toBe("/compact [说明]");
+	it("用法展示：没写参数占位就只显示指令名", () => {
 		expect(usageOf({ name: "new", description: "" })).toBe("/new");
+		expect(usageOf({ name: "compact", description: "" })).toBe("/compact");
+		// 占位是可选的：将来真有需要展示的指令才写 args。
+		expect(usageOf({ name: "demo", args: "[x]", description: "" })).toBe("/demo [x]");
+	});
+});
+
+describe("skillCommands：逐技能候选", () => {
+	const skills = [
+		{ name: "create-skill", description: "怎么加技能", disableModelInvocation: false },
+		{ name: "hidden-one", description: "只手动", disableModelInvocation: true },
+	];
+
+	it("生成 /skill:<名字> 项，描述带「仅手动」标记", () => {
+		const list = skillCommands(skills);
+		expect(list.map((spec) => spec.name)).toEqual(["skill:create-skill", "skill:hidden-one"]);
+		expect(list[0]?.description).toBe("怎么加技能");
+		expect(list[1]?.description).toBe("只手动（仅手动）");
+		expect(usageOf(list[0]!)).toBe("/skill:create-skill");
+		expect(list.every((spec) => spec.args === undefined)).toBe(true);
+	});
+
+	it("敲 / 就列出技能（排在通用指令之后，顺序稳定）", () => {
+		const all = [...availableCommands({ busy: false }), ...skillCommands(skills)];
+		expect(matchCommands("", all).map((spec) => spec.name)).toEqual([
+			"compact",
+			"new",
+			"skill:create-skill",
+			"skill:hidden-one",
+		]);
+		// 通用 `/skill` 已被逐技能项取代，不进菜单。
+		expect(all.some((spec) => spec.name === "skill")).toBe(false);
+	});
+
+	it("技能名片段能命中（/cre、/skill:cre）", () => {
+		const all = [...COMMANDS, ...skillCommands(skills)];
+		expect(matchCommands("cre", all).map((spec) => spec.name)).toEqual(["skill:create-skill"]);
+		expect(matchCommands("skill:cre", all).map((spec) => spec.name)).toEqual(["skill:create-skill"]);
+	});
+
+	it("/skill 片段列出全部技能（不含已隐藏的通用项）", () => {
+		const all = [...availableCommands({ busy: false }), ...skillCommands(skills)];
+		expect(matchCommands("skill", all).map((spec) => spec.name)).toEqual([
+			"skill:create-skill",
+			"skill:hidden-one",
+		]);
+	});
+
+	it("补全出的 /skill:<名字> 仍被 parseCommand 认成 skill 指令", () => {
+		const parsed = parseCommand("/skill:create-skill 写一个周报技能");
+		expect(parsed?.spec.name).toBe("skill");
+		expect(parsed?.args).toBe("create-skill 写一个周报技能");
 	});
 });

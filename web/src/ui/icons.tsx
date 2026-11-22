@@ -1,4 +1,4 @@
-/** 共享图标（纸感工作台：16/14px 槽位、1.5–1.8 线宽、round cap）。 */
+/** 共享图标（现代工作台：16/14px 槽位、1.5–1.8 线宽、round cap）。 */
 import type { ReactNode, SVGProps } from "react";
 
 function Svg({ width = 16, height = 16, children, ...rest }: SVGProps<SVGSVGElement> & { children: ReactNode }): ReactNode {
@@ -26,7 +26,7 @@ export const StarIcon = ({ width = 18, height = 18 }: { width?: number; height?:
 	</svg>
 );
 
-/** 会话详情栏开关（与 Aria 顶栏同形：右侧分栏的面板）。 */
+/** 会话详情栏开关（右侧分栏的面板）。 */
 export const PanelIcon = (): ReactNode => (
 	<Svg strokeWidth="1.5">
 		<rect x="3" y="4" width="18" height="16" rx="3" />
@@ -60,8 +60,8 @@ export const PlusIcon = (): ReactNode => (
 	</svg>
 );
 
-export const SkillIcon = (): ReactNode => (
-	<Svg strokeWidth="1.6">
+export const SkillIcon = ({ width = 16, height = 16 }: { width?: number; height?: number } = {}): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
 		<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z" />
 		<path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20" />
 		<path d="M9 7.5h7M9 11h5" />
@@ -108,6 +108,42 @@ export const FolderIcon = (): ReactNode => (
 	</svg>
 );
 
+/** 新建工作区：带加号的文件夹。 */
+export const FolderPlusIcon = (): ReactNode => (
+	<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+		<path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3l1.5 1.5H13A1.5 1.5 0 0 1 14.5 6v5A1.5 1.5 0 0 1 13 12.5H3A1.5 1.5 0 0 1 1.5 11z" />
+		<path d="M8 7.5v3.5M6.25 9.25h3.5" />
+	</svg>
+);
+
+/** 归档会话：带盖的收纳盒。 */
+export const ArchiveIcon = ({ width = 14, height = 14 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
+		<rect x="3.5" y="4" width="17" height="4.5" rx="1.2" />
+		<path d="M5 8.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5" />
+		<path d="M10 13h4" />
+	</Svg>
+);
+
+/** 取消归档：同一个盒子，向上取回。 */
+export const UnarchiveIcon = ({ width = 14, height = 14 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
+		<rect x="3.5" y="4" width="17" height="4.5" rx="1.2" />
+		<path d="M5 8.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5" />
+		<path d="M12 17.5V13M10 15l2-2 2 2" />
+	</Svg>
+);
+
+/** 筛选会话：滑杆。 */
+export const FilterIcon = ({ width = 15, height = 15 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
+		<path d="M4 7h4M12 7h8M4 12h8M16 12h4M4 17h2M10 17h10" />
+		<circle cx="10" cy="7" r="2" />
+		<circle cx="14" cy="12" r="2" />
+		<circle cx="8" cy="17" r="2" />
+	</Svg>
+);
+
 export const ChevronDownIcon = ({ width = 12, height = 12 }: { width?: number; height?: number }): ReactNode => (
 	<svg viewBox="0 0 12 12" width={width} height={height} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 		<path d="M3 4.5L6 7.5L9 4.5" />
@@ -132,16 +168,24 @@ export const TrashIcon = ({ width = 14, height = 14 }: { width?: number; height?
 	</Svg>
 );
 
-export const CopyIcon = (): ReactNode => (
-	<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-		<rect x="7" y="7" width="9" height="9" rx="2" />
-		<path d="M13 4.5A1.5 1.5 0 0 0 11.5 3h-6A2.5 2.5 0 0 0 3 5.5v6A1.5 1.5 0 0 0 4.5 13" />
+/* 复制 / 勾选 / 令牌走 dsh 的 16 网格与 1px 线宽：缩放比 1:1 时线正好落在像素上，
+   不会像 24 网格（缩放后 1.07px）那样发虚。 */
+export const CopyIcon = ({ width = 16, height = 16 }: { width?: number; height?: number }): ReactNode => (
+	<svg viewBox="0 0 16 16" width={width} height={height} fill="none" strokeWidth="1" aria-hidden="true">
+		<rect x="1.52" y="4.07" width="10.39" height="10.39" rx="2" stroke="currentColor" />
+		<path
+			d="M11.979 1.533a2.5 2.5 0 0 1 2.5 2.5v5.395a2.5 2.5 0 0 1-1.303 2.195v-1.293a1.5 1.5 0 0 0 .303-.9V4.032a1.5 1.5 0 0 0-1.5-1.5H6.584a1.5 1.5 0 0 0-.824.246H4.424a2.5 2.5 0 0 1 2.16-1.246z"
+			fill="currentColor"
+		/>
 	</svg>
 );
 
-export const CheckIcon = (): ReactNode => (
-	<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-		<path d="M4 10.5l4 4 8-8.5" />
+export const CheckIcon = ({ width = 16, height = 16 }: { width?: number; height?: number }): ReactNode => (
+	<svg viewBox="0 0 16 16" width={width} height={height} fill="none" strokeWidth="1" strokeLinecap="round" aria-hidden="true">
+		<path
+			d="M2.25 8.5l3.247 3.247a1 1 0 0 0 1.457-.045L13.75 4"
+			stroke="currentColor"
+		/>
 	</svg>
 );
 
@@ -197,10 +241,18 @@ export const ChevronRightIcon = ({ width = 14, height = 14 }: { width?: number; 
 	</svg>
 );
 
-export const QuoteIcon = ({ width = 15, height = 15 }: { width?: number; height?: number }): ReactNode => (
-	<Svg width={width} height={height}>
-		<path d="M9 6H5.5A2.5 2.5 0 0 0 3 8.5v0A2.5 2.5 0 0 0 5.5 11H7v1a3 3 0 0 1-3 3" />
-		<path d="M20 6h-3.5A2.5 2.5 0 0 0 14 8.5v0A2.5 2.5 0 0 0 16.5 11H18v1a3 3 0 0 1-3 3" />
+/** 上一级目录：向上的箭头。 */
+export const ArrowUpIcon = ({ width = 14, height = 14 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.8">
+		<path d="M12 19V5M6 11l6-6 6 6" />
+	</Svg>
+);
+
+/** 编辑路径：铅笔。 */
+export const EditIcon = ({ width = 14, height = 14 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
+		<path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z" />
+		<path d="M13.5 7.5l3 3" />
 	</Svg>
 );
 
@@ -217,3 +269,29 @@ export const InfoIcon = ({ width = 14, height = 14 }: { width?: number; height?:
 		<path d="M12 11v5.5M12 7.6v.8" />
 	</Svg>
 );
+
+/** 预设 / 模式：盾形，用在模式徽标与工作区范围提示上。 */
+export const ShieldIcon = ({ width = 13, height = 13 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.5">
+		<path d="M12 3.2 19 6v5.1c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6z" />
+	</Svg>
+);
+
+/** 轮次 / 步数：一段活动脉冲。 */
+export const ActivityIcon = ({ width = 13, height = 13 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
+		<path d="M3 12h3l2.2-5 3.3 10L14 9l2 3h5" />
+	</Svg>
+);
+
+/** token 用量：dsh 的数据库图标（16 网格 1px），表示「消耗的数据量」。 */
+export const TokenIcon = ({ width = 16, height = 16 }: { width?: number; height?: number }): ReactNode => (
+	<svg viewBox="0 0 16 16" width={width} height={height} fill="none" strokeWidth="1" strokeLinecap="round" aria-hidden="true">
+		<ellipse cx="8" cy="3.828" rx="6" ry="2.718" stroke="currentColor" />
+		<path d="M2 3.804v7.981" stroke="currentColor" />
+		<path d="M14 3.804v7.981" stroke="currentColor" />
+		<path d="M2 7.814c0 1.5 2.686 2.984 6 2.984s6-1.209 6-2.984" stroke="currentColor" />
+		<path d="M2 11.785c0 1.5 2.686 3.104 6 3.104s6-1.209 6-3.104" stroke="currentColor" />
+	</svg>
+);
+

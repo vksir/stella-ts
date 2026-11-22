@@ -19,3 +19,10 @@ export function tintFor(idOrName: string | null | undefined): Tint {
 	if (/writ|文案|写作|草稿/.test(key)) return "clay";
 	return "sage";
 }
+
+/** 预设名的展示形式：与 dsh 的「标准模式」一致，已带「模式」就不再重复。 */
+export function modeLabel(name: string | null | undefined): string {
+	const base = name?.trim() ?? "";
+	if (base.length === 0) return "标准模式";
+	return base.endsWith("模式") ? base : `${base}模式`;
+}

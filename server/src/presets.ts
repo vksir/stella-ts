@@ -8,6 +8,7 @@
  */
 import type { AgentChange, Extension, ModelRef, Registry, ToolRegistration } from "@earendil-works/pi-durable";
 import { SKILLS_EXTENSION_NAME, type Skill } from "./extensions/skills/index.js";
+import { WORKSPACE_EXTENSION_NAME } from "./extensions/workspace.js";
 import type { PresetDefinition, StellaSettingsStore } from "./settings.js";
 
 /** `GET /api/presets` 的展示形状。 */
@@ -86,6 +87,20 @@ function withSkillsExtension(
 	return skillsExtension === undefined ? extensions : [...extensions, skillsExtension];
 }
 
+/**
+ * 工作目录 section 是基础设施，不是能力：白名单（含 `[]`）漏写它时补上，否则模型不知道
+ * 自己在哪个目录里干活，会把产物写进技能目录。`null`/缺省 = 全部已安装，本来就有。
+ */
+function withWorkspaceExtension(
+	registry: Registry,
+	extensions: readonly Extension[] | undefined,
+): readonly Extension[] | undefined {
+	if (extensions === undefined) return extensions;
+	if (extensions.some((extension) => extension.name === WORKSPACE_EXTENSION_NAME)) return extensions;
+	const workspaceExtension = registry.snapshot().extension(WORKSPACE_EXTENSION_NAME);
+	return workspaceExtension === undefined ? extensions : [...extensions, workspaceExtension];
+}
+
 function resolveTools(
 	registry: Registry,
 	names: readonly string[] | null | undefined,
@@ -125,7 +140,8 @@ export function resolvePresetAgent(
 		store.preset(runtime.defaultPreset) ??
 		runtime.presets[0]!;
 	const skills = resolveSkills(preset, allSkills);
-	const extensions = withSkillsExtension(registry, resolveExtensions(registry, preset.extensions), skills);
+	const baseExtensions = withSkillsExtension(registry, resolveExtensions(registry, preset.extensions), skills);
+	const extensions = withWorkspaceExtension(registry, baseExtensions);
 	const tools = resolveTools(registry, preset.tools);
 	const modelTools = resolveTools(registry, preset.modelTools);
 	const agent: AgentChange = {

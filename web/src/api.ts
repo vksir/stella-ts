@@ -58,6 +58,31 @@ export interface ChatEntry {
 	id: number;
 	kind: string;
 	model?: ModelMessage[];
+	/** 自定义条目的载荷（如 `/skill:` 加载的技能名与正文）；服务端决定形状。 */
+	data?: unknown;
+}
+
+/** 技能加载条目的 kind（与 `server/src/api.ts` 的 `SKILL_ENTRY_KIND` 一致）。 */
+export const SKILL_ENTRY_KIND = "stella.skill";
+
+/** 技能加载条目的载荷：气泡里的要求与侧边展开的正文。 */
+export interface SkillEntryData {
+	readonly name: string;
+	readonly request: string;
+	readonly body: string;
+}
+
+/** 读技能条目载荷：形状不对就当普通消息处理。 */
+export function readSkillEntryData(entry: { kind: string; data?: unknown }): SkillEntryData | undefined {
+	if (entry.kind !== SKILL_ENTRY_KIND) return undefined;
+	if (typeof entry.data !== "object" || entry.data === null) return undefined;
+	const value = entry.data as Partial<Record<keyof SkillEntryData, unknown>>;
+	if (typeof value.name !== "string") return undefined;
+	return {
+		name: value.name,
+		request: typeof value.request === "string" ? value.request : "",
+		body: typeof value.body === "string" ? value.body : "",
+	};
 }
 
 export interface LiveRun {
@@ -139,7 +164,10 @@ export interface SkillSummary {
 
 /** GET /api/skills 响应：目录、扫描结果与坏文件诊断。 */
 export interface SkillsResponse {
+	/** 用户可写的技能目录（内置技能目录之外）。 */
 	dir: string;
+	/** 随代码发布的内置技能目录（只读）。 */
+	builtinDir: string;
 	skills: SkillSummary[];
 	diagnostics: { severity: string; message: string; path: string }[];
 }
@@ -160,6 +188,24 @@ export interface ContextOccupancy {
 	estimated: boolean;
 }
 
+/** 模型的一个工具声明（GET /api/conversations/:id/prompt）。 */
+export interface PromptTool {
+	name: string;
+	description: string;
+	/** 参数 JSON Schema（TypeBox 输出，原样透传）。 */
+	parameters: unknown;
+}
+
+/**
+ * GET /api/conversations/:id/prompt：模型请求的上下文前缀。
+ * 系统提示词由服务端回放 `pi.system` 条目得出，与发给 provider 的文本一致；
+ * 首次运行前为空串（条目尚未写入）。
+ */
+export interface ConversationPrompt {
+	systemPrompt: string;
+	tools: PromptTool[];
+}
+
 export interface ConversationSummary {
 	id: number;
 	title: string | null;
@@ -167,6 +213,10 @@ export interface ConversationSummary {
 	/** 最近活动时间（epoch 毫秒）；旧会话缺失时回落 createdAt。 */
 	updatedAt?: number;
 	preset?: string | null;
+	/** 已归档：默认不出现在侧栏，可通过筛选查看并取消归档恢复。 */
+	archived?: boolean;
+	/** 空白会话：尚未发出首条用户消息，不计入侧栏会话列表，新建时优先复用。 */
+	blank?: boolean;
 }
 
 /** GET/PUT 会话设置的响应体：cwd 为当前生效值，defaultWorkspace 为服务端默认工作区。 */
@@ -176,6 +226,29 @@ export interface WorkspaceSettings {
 	custom: boolean;
 	model: ModelRefPayload | null;
 	preset: string | null;
+}
+
+/** 服务端目录探测的一行：子目录、面包屑或快捷位置。 */
+export interface DirectoryEntry {
+	name: string;
+	path: string;
+	hidden: boolean;
+}
+
+/** GET /api/fs/directories 的响应：列的是**服务端**文件系统，远程部署时与浏览器本机无关。 */
+export interface DirectoryListing {
+	path: string;
+	parent: string | null;
+	home: string;
+	workspace: string;
+	/** 服务端平台（`linux` / `win32` / `darwin`…），用于提示这是哪台机器的路径。 */
+	platform: string;
+	/** 服务端路径分隔符；客户端不自己猜 Windows 反斜杠。 */
+	separator: "/" | "\\";
+	roots: DirectoryEntry[];
+	crumbs: DirectoryEntry[];
+	entries: DirectoryEntry[];
+	truncated: boolean;
 }
 
 /** 模型引用（provider/modelId），与服务端 ModelRef 同形。 */
@@ -227,6 +300,63 @@ export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> 
 /** 技能目录与扫描结果（管理页用）。 */
 export function fetchSkills(): Promise<SkillsResponse> {
 	return fetchJson<SkillsResponse>("/api/skills");
+}
+
+/** 会话的上下文前缀（系统提示词 + 工具声明）。 */
+export function fetchConversationPrompt(id: number): Promise<ConversationPrompt> {
+	return fetchJson<ConversationPrompt>(`/api/conversations/${id}/prompt`);
+}
+
+/** GET /api/conversations/:id/skills 的一条技能：会话创建时定格的快照（含仅手动技能）。 */
+export interface ConversationSkill {
+	name: string;
+	description: string;
+	disableModelInvocation: boolean;
+}
+
+/** 本会话可用的技能：给 composer 的 `/skill:` 补全用（与 `/skill` 提交时的校验同一份数据）。 */
+export function fetchConversationSkills(conversationId: number): Promise<{ skills: ConversationSkill[] }> {
+	return fetchJson<{ skills: ConversationSkill[] }>(`/api/conversations/${conversationId}/skills`);
+}
+
+/** 列出服务端文件系统的一级子目录（缺省主目录）；signal 用于取消被覆盖的探测。 */
+export function fetchDirectoryListing(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
+	const query = path === undefined || path.length === 0 ? "" : `?path=${encodeURIComponent(path)}`;
+	return fetchJson<DirectoryListing>(`/api/fs/directories${query}`, { signal });
+}
+
+/** 在服务端目录下新建一级子目录（非递归）。 */
+export function createServerDirectory(path: string, name: string): Promise<{ path: string }> {
+	return postJson<{ path: string }>("/api/fs/directories", { path, name });
+}
+
+/**
+ * 是否是本机图片路径：对话里用 `![说明](C:/x.png)` 引用服务端图片时走 `/api/fs/image`。
+ *
+ * 只认绝对路径（Windows 盘符、UNC、POSIX 根）；相对路径与 http(s) 链接一律不当成本机图片。
+ */
+export function isLocalImagePath(url: string): boolean {
+	return /^[A-Za-z]:[\\/]/.test(url) || /^\\\\[^\\]/.test(url) || /^\/(?!\/)/.test(url);
+}
+
+/** 已取回的图片 blob URL：同一路径只取一次（重新渲染不重复请求）。 */
+const localImageUrls = new Map<string, Promise<string>>();
+
+/** 取本机图片的 blob URL（带登录票据；失败从缓存里摸掉，下次重试）。 */
+export function localImageUrl(path: string): Promise<string> {
+	const cached = localImageUrls.get(path);
+	if (cached !== undefined) return cached;
+	const pending = fetch(`/api/fs/image?path=${encodeURIComponent(path)}`, withAuth()).then(async (response) => {
+		if (response.status === 401) notifyUnauthorized();
+		if (!response.ok) {
+			const body = (await response.json().catch(() => ({}))) as { error?: string };
+			throw new Error(body.error ?? `图片加载失败（${response.status}）`);
+		}
+		return URL.createObjectURL(await response.blob());
+	});
+	localImageUrls.set(path, pending);
+	pending.catch(() => localImageUrls.delete(path));
+	return pending;
 }
 
 /** 写回某个预设的技能开关：null = 全部。 */

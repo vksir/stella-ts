@@ -21,6 +21,7 @@ import {
 	type Extension,
 	type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
+import { subagentPrompt } from "../prompt/subagent.js";
 
 async function answerText(api: ToolExecutionApi, answer: EntryId, context: Context): Promise<string> {
 	const entry = await api.commit((tx) => tx.entry(AssistantEntry, answer), context);
@@ -34,10 +35,10 @@ export const StellaSubagent: Extension = defineExtension({
 	tools: [
 		defineTool({
 			name: "subagent",
-			description:
-				"Delegate a self-contained task to a fresh subagent with its own context and get its final answer back. " +
-				"Use it for a focused piece of work that would otherwise flood this conversation with intermediate steps.",
-			parameters: obj({ task: str({ description: "What the subagent should do, in full" }) }),
+			description: subagentPrompt.declarations.description,
+			parameters: obj({
+				task: str({ description: subagentPrompt.declarations.parameters.task }),
+			}),
 			callers: ["model"],
 			replay: "safe",
 			execute: async (args, api, context) => {
@@ -52,16 +53,18 @@ export const StellaSubagent: Extension = defineExtension({
 				await api.details({ conversationId: child }, context);
 
 				const handle = await api.conversation(child, context);
-				if (handle === undefined) throw new Error("Subagent conversation is unavailable");
+				if (handle === undefined) throw new Error(subagentPrompt.results.unavailable);
 				const request = { type: "input", content: args.task, requestId: `subagent:${api.taskId}` } as const;
 				const settled = await (await handle.submit(request, context)).wait(context);
 				if (settled.status !== "done" || settled.type !== "input") {
 					const reason = settled.status === "unanswered" ? settled.reason : settled.status;
-					throw new Error(`Subagent did not answer: ${reason}`);
+					throw new Error(subagentPrompt.results.didNotAnswer(reason));
 				}
 				const text = await answerText(api, settled.answer, context);
 				return {
-					output: [{ type: "text", text: text.length > 0 ? text : "(subagent returned no text)" }],
+					output: [
+						{ type: "text", text: text.length > 0 ? text : subagentPrompt.results.noText },
+					],
 					details: { conversationId: child },
 				};
 			},

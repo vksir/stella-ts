@@ -1,20 +1,34 @@
 /**
- * Composer 席位（Aria 输入卡 + Stella 的队列/用量）：
- * - 纸白圆角卡：自动长高 textarea + 底部工具行。
- * - 左：工作目录 chip + 预设 chip（只读）；右：上下文环 + 模型选择（每行带收藏星）+ 发送。
+ * Composer 席位（布局参考 dsh）：
+ * - 大圆角输入卡：自动长高 textarea + 底部工具行。
+ * - 左：加号（指令菜单）+ 工作区范围 / 工作目录；右：模型选择 + 停止 / 发送。
+ * - 空白页在工作区行显示「工作区 + 标准模式」，与 dsh 同构；会话页模式在标题旁。
  * - 队列条：运行中排队项（插话/编辑/删除）+ busyEnter 切换。
- * - 用量：上下文环 + 累计花费，点开分解面板（详情栏也显示上下文）。
+ * - 用量固定在输入卡下方，和 dsh 的统计行一致；点开分解面板（详情栏也显示上下文）。
  * - 指令菜单：整条输入还是 `/片段` 时在卡片上方弹出可选项（↑↓/Enter/Tab/Esc）。
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { store } from "../store/app-store";
-import { type CommandSpec, availableCommands, matchCommands, slashQuery, usageOf } from "../store/commands";
-import { modelKey, type ModelInfo } from "../api";
+import { type CommandSpec, availableCommands, matchCommands, skillCommands, slashQuery, usageOf } from "../store/commands";
+import { fetchConversationSkills, modelKey, type ConversationSkill, type ModelInfo } from "../api";
 import { isComposingEvent } from "./composer-keys";
-import { ChevronDownIcon, FolderIcon, SendIcon, StarFilledIcon, StarOutlineIcon, StopIcon } from "./icons";
+import {
+	ActivityIcon,
+	ChevronDownIcon,
+	FolderIcon,
+	PlusIcon,
+	SendIcon,
+	ShieldIcon,
+	StarFilledIcon,
+	StarOutlineIcon,
+	StopIcon,
+	TokenIcon,
+} from "./icons";
 import { useApp } from "./hooks";
-import { initialOf, presetOf, tintFor } from "./preset";
+import { modeLabel, presetOf } from "./preset";
+import { displayBaseName } from "./format";
+import { WorkspaceBrowser, type WorkspaceBrowserMode } from "./WorkspaceBrowser";
 
 const INPUT_MAX_HEIGHT = 260;
 /** 菜单最多列出的指令条数（再多也没人往下翻）。 */
@@ -22,41 +36,108 @@ const MENU_LIMIT = 8;
 
 // —— Composer 席位 ——
 
-export function ComposerSeat(): ReactNode {
+export function ComposerSeat({ hero = false }: { hero?: boolean }): ReactNode {
 	return (
-		<div className="composer-seat">
+		<div className={hero ? "composer-seat hero-seat" : "composer-seat"}>
 			<QueueDock />
-			<Composer />
+			{hero && (
+				<div className="hero-workspace-row">
+					<WorkspaceChip />
+					<PresetMode />
+				</div>
+			)}
+			<Composer hero={hero} />
+			<UsageMeter />
 		</div>
 	);
 }
 
-function Composer(): ReactNode {
+function Composer({ hero = false }: { hero?: boolean }): ReactNode {
 	const app = useApp();
 	const [value, setValue] = useState("");
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const disabled = app.conversationId === undefined;
-	const preset = presetOf(app, app.preset);
-	const targetName = preset?.name ?? "Stella";
 
 	// —— 指令菜单 ——
 	const [active, setActive] = useState(0);
 	const [dismissed, setDismissed] = useState(false);
+	const [pinned, setPinned] = useState(false);
+	// 本会话可用的技能：与 `/skill` 提交时服务端快照校验的是同一份数据（含仅手动技能）。
+	const [skills, setSkills] = useState<readonly ConversationSkill[]>([]);
 	const query = disabled ? undefined : slashQuery(value);
-	const options = query === undefined ? [] : matchCommands(query, availableCommands({ busy: app.busy })).slice(0, MENU_LIMIT);
-	const menuOpen = query !== undefined && !dismissed && options.length > 0;
+	const allCommands = [...availableCommands({ busy: app.busy }), ...skillCommands(skills)];
+	const options =
+		query !== undefined
+			? matchCommands(query, allCommands).slice(0, MENU_LIMIT)
+			: pinned
+				? allCommands.slice(0, MENU_LIMIT)
+				: [];
+	const menuOpen = (query !== undefined || pinned) && !dismissed && options.length > 0;
 	const activeIndex = Math.min(active, Math.max(0, options.length - 1));
+	/** 当前选中项的稳定名字：动画只在换项/开关菜单时重起，不随每次按键重启。 */
+	const activeName = options[activeIndex]?.name;
 	const itemRefs = useRef(new Map<string, HTMLDivElement>());
 
+	// 会话切换时重拉一次技能清单；拉不到就当没有技能（菜单仍列通用指令）。
+	useEffect(() => {
+		const id = app.conversationId;
+		if (id === undefined) {
+			setSkills([]);
+			return;
+		}
+		let live = true;
+		void fetchConversationSkills(id)
+			.then((response) => {
+				if (live) setSkills(response.skills);
+			})
+			.catch(() => {
+				if (live) setSkills([]);
+			});
+		return () => {
+			live = false;
+		};
+	}, [app.conversationId]);
+
+	// 片段一变就复位：Esc 只关当前这次片段，继续敲（或删改）菜单会重新出现。
 	useEffect(() => {
 		setActive(0);
+		setDismissed(false);
 	}, [query]);
 
 	useEffect(() => {
 		if (!menuOpen) return;
-		const name = options[activeIndex]?.name;
-		if (name !== undefined) itemRefs.current.get(name)?.scrollIntoView({ block: "nearest" });
-	}, [menuOpen, activeIndex, query]);
+		if (activeName !== undefined) itemRefs.current.get(activeName)?.scrollIntoView({ block: "nearest" });
+	}, [menuOpen, activeName]);
+
+	// 选中项滚动露出全文：列宽装不下时把 .cmd-text 左右平移（往返）。
+	// 距离按实际溢出量算，所以中英文、mono/正文都适用；每次换选中项重新量。
+	useEffect(() => {
+		if (!menuOpen) return;
+		// 尊重系统的减少动态效果设置：不动画，直接显示开头部分。
+		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return;
+		const item = itemRefs.current.get(activeName ?? "");
+		if (item === undefined) return;
+		const animations: Animation[] = [];
+		for (const box of item.querySelectorAll<HTMLElement>(".cmd-name, .cmd-desc")) {
+			const text = box.querySelector<HTMLElement>(".cmd-text");
+			if (text === null) continue;
+			const overflow = text.scrollWidth - box.clientWidth;
+			if (overflow <= 1) continue;
+			animations.push(
+				text.animate([{ transform: "translateX(0)" }, { transform: `translateX(-${overflow}px)` }], {
+					// 长文滞一点：大约每 35px 一帧步进，最快也不短于 0.9s 跑完一遍。
+					duration: Math.max(900, overflow * 35),
+					iterations: Infinity,
+					direction: "alternate",
+					easing: "linear",
+					endDelay: 700,
+				}),
+			);
+		}
+		return () => {
+			for (const animation of animations) animation.cancel();
+		};
+	}, [menuOpen, activeName]);
 
 	const autosize = (): void => {
 		const el = textareaRef.current;
@@ -80,19 +161,6 @@ function Composer(): ReactNode {
 		};
 	}, []);
 
-	useEffect(() => {
-		const off = store.on("draft-set", () => {
-			setValue(store.takeDraft());
-			requestAnimationFrame(() => {
-				autosize();
-				textareaRef.current?.focus();
-			});
-		});
-		return () => {
-			off();
-		};
-	}, []);
-
 	const send = (gesture: "primary" | "alternate"): void => {
 		const content = value.trim();
 		if (content.length === 0 || disabled) return;
@@ -105,10 +173,18 @@ function Composer(): ReactNode {
 	const busy = app.busy;
 	const sendLabel = !busy ? "发送" : app.busyEnter === "steer" ? "插话发送" : "排队发送";
 
+	const openCommandMenu = (): void => {
+		setPinned(true);
+		setDismissed(false);
+		setActive(0);
+		textareaRef.current?.focus();
+	};
+
 	const accept = (spec: CommandSpec): void => {
+		// 逐技能项直接补成 `/skill:<名字> `；通用项 `/skill ` 也进参数区（菜单自然收起）。
 		const next = `/${spec.name} `;
+		setPinned(false);
 		setValue(next);
-		setDismissed(true);
 		requestAnimationFrame(() => {
 			autosize();
 			const el = textareaRef.current;
@@ -139,6 +215,7 @@ function Composer(): ReactNode {
 			if (e.key === "Escape") {
 				e.preventDefault();
 				setDismissed(true);
+				setPinned(false);
 				return;
 			}
 		}
@@ -169,8 +246,12 @@ function Composer(): ReactNode {
 								onMouseEnter={() => setActive(index)}
 								onClick={() => accept(spec)}
 							>
-								<span className="cmd-name">{usageOf(spec)}</span>
-								<span className="cmd-desc">{spec.description}</span>
+								<span className="cmd-name">
+									<span className="cmd-text">{usageOf(spec)}</span>
+								</span>
+								<span className="cmd-desc">
+									<span className="cmd-text">{spec.description}</span>
+								</span>
 							</div>
 						))}
 					</div>
@@ -193,24 +274,38 @@ function Composer(): ReactNode {
 							? "先新建一个会话…"
 							: busy
 								? "正在运行，可以先写下一条想法…"
-								: `给「${targetName}」发送消息…`
+								: hero
+									? "描述你想完成的事，/ 调用指令"
+									: "发消息或创建任务，/ 调用指令"
 					}
+					title={busy ? "Enter 排队发送 · Ctrl/Cmd+Enter 改用另一种投递方式" : "Enter 发送 · Shift+Enter 换行"}
 					value={value}
 					onChange={(e) => {
 						setValue(e.target.value);
 						setDismissed(false);
+						if (e.target.value.trim().length > 0) setPinned(false);
 						autosize();
 					}}
-					onBlur={() => setDismissed(true)}
+					onBlur={() => {
+						setDismissed(true);
+						setPinned(false);
+					}}
 					onKeyDown={onKeyDown}
 				/>
 				<div className="composer-bar">
 					<div className="composer-left">
-						<WorkspaceChip />
-						<PresetChip />
+						<button
+							type="button"
+							className="composer-add"
+							title="调用指令"
+							aria-label="调用指令"
+							onClick={openCommandMenu}
+						>
+							<PlusIcon />
+						</button>
+						{hero ? <WorkspaceScope /> : <WorkspaceChip />}
 					</div>
 					<div className="composer-right">
-						<UsageMeter compact />
 						<ModelArea />
 						<button
 							id="stop"
@@ -246,44 +341,34 @@ function Composer(): ReactNode {
 function WorkspaceChip(): ReactNode {
 	const app = useApp();
 	const [open, setOpen] = useState(false);
-	const [dir, setDir] = useState("");
-	const [hint, setHint] = useState("");
-	const [saving, setSaving] = useState(false);
-	const inputRef = useRef<HTMLInputElement>(null);
+	const [mode, setMode] = useState<WorkspaceBrowserMode>("switch");
 	const none = app.conversationId === undefined;
 	const settings = app.workspace;
+	const closeBrowser = useCallback(() => setOpen(false), []);
 
+	// chip / 侧栏工作区行打开「换工作目录」，侧栏的加号打开「新建工作区」。
 	useEffect(() => {
-		if (open) {
-			setDir(settings?.cwd ?? "");
-			setHint(settings === undefined ? (none ? "" : "加载中…") : settings.custom ? "已自定义（后续工具调用立即生效）" : "默认工作区（服务端 data/workspace）");
-			requestAnimationFrame(() => {
-				inputRef.current?.focus();
-				inputRef.current?.select();
-			});
-		}
-	}, [open, settings, none]);
-
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (e: PointerEvent): void => {
-			if (e.target instanceof Element && e.target.closest(".ws-anchor") === null) setOpen(false);
+		const openWorkspace = (): void => {
+			setMode("switch");
+			setOpen(true);
 		};
-		const onKey = (e: KeyboardEvent): void => {
-			if (e.key === "Escape") {
-				setOpen(false);
-				requestAnimationFrame(() => document.getElementById("workspace-chip")?.focus());
-			}
+		const createWorkspace = (): void => {
+			setMode("create");
+			setOpen(true);
 		};
-		document.addEventListener("pointerdown", onPointerDown);
-		document.addEventListener("keydown", onKey);
+		window.addEventListener("stella:open-workspace", openWorkspace);
+		window.addEventListener("stella:create-workspace", createWorkspace);
 		return () => {
-			document.removeEventListener("pointerdown", onPointerDown);
-			document.removeEventListener("keydown", onKey);
+			window.removeEventListener("stella:open-workspace", openWorkspace);
+			window.removeEventListener("stella:create-workspace", createWorkspace);
 		};
-	}, [open]);
+	}, []);
 
-	const segments = (settings?.cwd ?? "").split(/[\\/]/).filter((part) => part.length > 0);
+	// 切换会话或设置还没加载好时关闭「换目录」选择器：不能拿上一个会话的目录做选择。
+	// 「新建工作区」不依赖当前会话设置，创建过程中也不该被设置刷新关掉。
+	useEffect(() => {
+		if (mode === "switch" && (none || settings === undefined)) setOpen(false);
+	}, [mode, none, settings]);
 
 	return (
 		<div className="ws-anchor">
@@ -295,82 +380,91 @@ function WorkspaceChip(): ReactNode {
 				aria-haspopup="dialog"
 				disabled={none || settings === undefined}
 				title={settings?.cwd ?? "工作目录"}
-				onClick={() => setOpen(!open)}
+				onClick={() => {
+					setMode("switch");
+					setOpen(true);
+				}}
 			>
 				<span className="ws-folder">
 					<FolderIcon />
 				</span>
-				<span className="ws-label">{segments[segments.length - 1] ?? settings?.cwd ?? "工作目录"}</span>
+				<span className="ws-label">{displayBaseName(settings?.cwd ?? "") || settings?.cwd || "工作目录"}</span>
 				<ChevronDownIcon width={10} height={10} />
 			</button>
-			{open && (
-				<div id="workspace-pop" className="ws-pop" role="dialog" aria-label="工作目录">
-					<div className="ws-pop-title">工作目录</div>
-					<input
-						ref={inputRef}
-						id="workspace-dir"
-						className="ws-input"
-						type="text"
-						spellCheck={false}
-						autoComplete="off"
-						placeholder="绝对路径，如 D:\projects\demo"
-						value={dir}
-						onChange={(e) => setDir(e.target.value)}
-						onKeyDown={(e) => {
-							if (isComposingEvent(e)) return;
-							if (e.key === "Enter") {
-								e.preventDefault();
-								void save();
-							}
-						}}
-					/>
-					<div id="workspace-hint" className="ws-hint">{hint}</div>
-					<div className="ws-actions">
-						<button
-							id="reset-workspace"
-							className="btn btn-sm btn-ghost"
-							type="button"
-							disabled={saving}
-							onClick={() => {
-								setSaving(true);
-								void store.resetWorkspace().finally(() => {
-									setSaving(false);
-									setOpen(false);
-								});
-							}}
-						>
-							恢复默认
-						</button>
-						<button id="save-workspace" className="btn btn-sm btn-primary" type="button" disabled={saving} onClick={() => void save()}>
-							保存
-						</button>
-					</div>
-				</div>
-			)}
+			{open && <WorkspaceBrowser open={open} mode={mode} onClose={closeBrowser} />}
 		</div>
 	);
-
-	async function save(): Promise<void> {
-		setSaving(true);
-		const result = await store.saveWorkspace(dir.trim());
-		setSaving(false);
-		if (result.ok) setOpen(false);
-		else setHint(result.error ?? "保存失败");
-	}
 }
 
-// —— 预设 chip（只读；预设创建时锁定，不在会话内切换） ——
+// —— 工作区范围（只读提示，与 dsh 的「工作区内修改」同位） ——
 
-function PresetChip(): ReactNode {
-	const app = useApp();
-	if (app.conversationId === undefined || app.preset === null) return null;
-	const preset = presetOf(app, app.preset);
-	const name = preset?.name ?? app.preset;
+function WorkspaceScope(): ReactNode {
 	return (
-		<span id="preset-chip" className="chip preset-chip" title={preset?.description ?? `预设：${app.preset}`}>
-			<span className={`chip-avatar tint-${tintFor(preset?.id)}`}>{initialOf(name)}</span>
-			<span className="chip-label">{name}</span>
-		</span>
+		<button
+			type="button"
+			className="composer-scope"
+			title="工具在当前工作目录内执行；毁灭性命令会被拦截。点击查看工作目录。"
+			aria-haspopup="dialog"
+			onClick={() => window.dispatchEvent(new Event("stella:open-workspace"))}
+		>
+			<ShieldIcon width={13} height={13} />
+			<span>工作区内</span>
+			<ChevronDownIcon width={10} height={10} />
+		</button>
+	);
+}
+
+// —— 预设模式（只读；预设创建时锁定，不在会话内切换） ——
+
+export function PresetMode({
+	variant = "hero",
+	presetId,
+}: {
+	variant?: "hero" | "header";
+	presetId?: string | null;
+}): ReactNode {
+	const app = useApp();
+	const detailsRef = useRef<HTMLDetailsElement>(null);
+
+	useEffect(() => {
+		const closeIfOutside = (event: PointerEvent): void => {
+			const el = detailsRef.current;
+			if (el?.open === true && event.target instanceof Node && !el.contains(event.target)) el.open = false;
+		};
+		const closeOnEscape = (event: KeyboardEvent): void => {
+			if (event.key !== "Escape") return;
+			const el = detailsRef.current;
+			if (el?.open === true) el.open = false;
+		};
+		document.addEventListener("pointerdown", closeIfOutside);
+		document.addEventListener("keydown", closeOnEscape);
+		return () => {
+			document.removeEventListener("pointerdown", closeIfOutside);
+			document.removeEventListener("keydown", closeOnEscape);
+		};
+	}, []);
+
+	const id = presetId ?? app.preset;
+	if (id === null) return null;
+	const preset = presetOf(app, id);
+	const name = preset?.name ?? "标准";
+	return (
+		<details className={`mode-disclosure${variant === "header" ? " header-mode" : ""}`} ref={detailsRef}>
+			<summary
+				id={variant === "hero" ? "preset-chip" : undefined}
+				className={`mode-chip${variant === "hero" ? " hero-mode" : ""}`}
+			>
+				<ShieldIcon width={13} height={13} />
+				<span>{modeLabel(name)}</span>
+				<ChevronDownIcon width={10} height={10} />
+			</summary>
+			<div className="mode-pop">
+				<div className="mode-pop-title">预设</div>
+				<div className="mode-pop-name">{name}</div>
+				{preset?.description !== undefined && <p className="mode-pop-desc">{preset.description}</p>}
+				<p className="mode-pop-note">预设在创建会话时锁定；要换预设，请在侧栏为新会话选择后再新建。</p>
+			</div>
+		</details>
 	);
 }
 
@@ -699,7 +793,7 @@ function ContextRing({ percent }: { percent: number | null }): ReactNode {
 	);
 }
 
-function UsageMeter({ compact = false }: { compact?: boolean }): ReactNode {
+function UsageMeter(): ReactNode {
 	const app = useApp();
 	const [open, setOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -711,12 +805,27 @@ function UsageMeter({ compact = false }: { compact?: boolean }): ReactNode {
 	const usage = summarizeUsage(usageDoc);
 
 	useEffect(() => {
+		const openWorkspace = (): void => setOpen(true);
+		window.addEventListener("stella:open-workspace", openWorkspace);
+		return () => window.removeEventListener("stella:open-workspace", openWorkspace);
+	}, []);
+
+	useEffect(() => {
 		if (!open) return;
 		const onPointerDown = (e: PointerEvent): void => {
 			if (e.target instanceof Node && rootRef.current?.contains(e.target) !== true) setOpen(false);
 		};
+		const onKey = (e: KeyboardEvent): void => {
+			if (e.key !== "Escape") return;
+			e.preventDefault();
+			setOpen(false);
+		};
 		document.addEventListener("pointerdown", onPointerDown);
-		return () => document.removeEventListener("pointerdown", onPointerDown);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("keydown", onKey);
+		};
 	}, [open]);
 
 	if (app.conversationId === undefined || app.heroEmpty || app.blank || (usage.tokens <= 0 && app.context === null)) {
@@ -736,36 +845,36 @@ function UsageMeter({ compact = false }: { compact?: boolean }): ReactNode {
 	const cacheRate = cacheRead + inputTokens > 0 ? Math.round((cacheRead / (cacheRead + inputTokens)) * 100) : null;
 
 	return (
-		<div id="usage-meter" className={`usage-meter${compact ? " compact" : ""}`} ref={rootRef}>
-			<div className="usage-chips">
-				{!compact && stats.steps > 0 && (
-					<span className="usage-chip" title="本会话的轮次与回答步数">
-						{`${stats.rounds} 轮 ${stats.steps} 步`}
-					</span>
+		<div id="usage-dock" className="usage-dock" ref={rootRef}>
+			{stats.steps > 0 && (
+				<span className="usage-pill usage-pill-activity" title="本会话的轮次与回答步数">
+					<ActivityIcon />
+					{`${stats.rounds} 轮 ${stats.steps} 步`}
+				</span>
+			)}
+			{usage.tokens > 0 && (
+				<span className="usage-pill" title="累计 token 与缓存命中率">
+					<TokenIcon />
+					{`${formatTokens(usage.tokens)} tok`}
+					{cacheRate !== null && ` · 缓存命中 ${cacheRate}%`}
+				</span>
+			)}
+			<button
+				type="button"
+				className="usage-pill usage-trigger"
+				aria-expanded={open}
+				title={`上下文已用 ${percentText}${app.context?.estimated === true ? "（按字符估算）" : ""}，点开看分解`}
+				onClick={() => setOpen(!open)}
+			>
+				<ContextRing percent={percent} />
+				<span className="usage-percent">{percentText}</span>
+				{usage.cost > 0 && (
+					<>
+						<span className="usage-sep">·</span>
+						<span className="usage-cost">{formatCost(usage.cost)}</span>
+					</>
 				)}
-				{!compact && usage.tokens > 0 && (
-					<span className="usage-chip" title="累计 token 与缓存命中率">
-						{`${formatTokens(usage.tokens)} tok`}
-						{cacheRate !== null && ` · 缓存命中 ${cacheRate}%`}
-					</span>
-				)}
-				<button
-					type="button"
-					className="usage-chip usage-trigger"
-					aria-expanded={open}
-					title={`上下文已用 ${percentText}${app.context?.estimated === true ? "（按字符估算）" : ""}，点开看分解`}
-					onClick={() => setOpen(!open)}
-				>
-					<ContextRing percent={percent} />
-					<span className="usage-percent">{percentText}</span>
-					{usage.cost > 0 && (
-						<>
-							<span className="usage-sep">·</span>
-							<span className="usage-cost">{formatCost(usage.cost)}</span>
-						</>
-					)}
-				</button>
-			</div>
+			</button>
 			{open && <UsagePanel context={app.context} usageDoc={usageDoc} />}
 		</div>
 	);

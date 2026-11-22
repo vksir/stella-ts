@@ -5,8 +5,7 @@
  * import 时就 `new AppStore()`（读 localStorage），在 Node 测试环境不可加载。
  */
 
-/** 工具调用的关键参数摘要（一行，过长截断）。 */
-/** 工具调用的关键参数摘要（一行，过长截断）。 */
+/** 工具调用的关键参数摘要：压成一行交给 CSS 按宽度省略，只留一个防病态的上限。 */
 export function summarizeToolCall(name: string, args: Readonly<Record<string, unknown>>): string {
 	const str = (key: string): string => (typeof args[key] === "string" ? (args[key] as string) : "");
 	let summary: string;
@@ -43,8 +42,24 @@ export function summarizeToolCall(name: string, args: Readonly<Record<string, un
 			summary = picked ?? (JSON.stringify(args) ?? "");
 		}
 	}
-	const oneLine = summary.split("\n")[0] ?? "";
-	return oneLine.length > 80 ? `${oneLine.slice(0, 80)}…` : oneLine;
+	// 多行合并成一行（bash 的 `python -c "` 这类命令，真正的脚本从第二行起，
+	// 只取首行等于什么都没显示），折叠多余空白；具体显示多长交给 CSS 按实际
+	// 可用宽度省略。上限只用于防病态超长参数。
+	const oneLine = summary.replace(/\s+/g, " ").trim();
+	return oneLine.length > 400 ? `${oneLine.slice(0, 400)}…` : oneLine;
+}
+
+/**
+ * `read` 工具读的是技能文件时，返回技能名；否则 undefined。
+ *
+ * 技能按 Agent Skills 规范就地存放在 `<某个技能根>/<名字>/SKILL.md`，Stella 的两个根
+ * 都是 `…/skills/`。模型自己 read 技能正文时，界面上应当和 `/skill:` 加载一样显示成
+ * 技能卡，所以识别放在这里（纯函数，便于单测）。
+ */
+export function skillFromToolCall(name: string, args: Readonly<Record<string, unknown>>): string | undefined {
+	if (name !== "read") return undefined;
+	const path = typeof args["path"] === "string" ? (args["path"] as string) : "";
+	return /[\\/]skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i.exec(path)?.[1];
 }
 
 /** 失败卡片文案：中文原因 + 可选底层错误。 */

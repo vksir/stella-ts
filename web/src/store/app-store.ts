@@ -9,6 +9,7 @@
  */
 
 import {
+	SKILL_ENTRY_KIND,
 	type ChatEntry,
 	type ContentBlock,
 	type ContextOccupancy,
@@ -34,10 +35,21 @@ import {
 	postJson,
 	postOk,
 	putJson,
+	readSkillEntryData,
 	resultText,
 } from "../api";
-import { failureCardText, noticeForEntry, stoppedText, summarizeToolCall } from "./labels";
+import { failureCardText, noticeForEntry, skillFromToolCall, stoppedText, summarizeToolCall } from "./labels";
 import { type CommandSpec, parseCommand } from "./commands";
+import {
+	ARCHIVE_FILTER_KEY,
+	type ArchiveFilter,
+	firstOpenable,
+	isArchived,
+	isBlank,
+	normalizeArchiveFilter,
+	reusableBlank,
+	sessionTitle,
+} from "./session-filter";
 import {
 	authHeaders,
 	clearCredential,
@@ -48,6 +60,7 @@ import {
 	writeCredential,
 } from "../auth";
 import { SseHttpError, type SseFrame, streamSse } from "../sse";
+import { newRequestId } from "../platform";
 import { NodeBus, Source } from "./node-bus";
 import { Transcript } from "./transcript";
 
@@ -71,23 +84,45 @@ export interface ToolCard {
 	output: string | undefined;
 	isError: boolean;
 	status: "done" | "running" | "pending" | "lost";
+	/**
+	 * 这次调用读的是技能文件（`…/skills/<名字>/SKILL.md`）：界面按技能卡渲染，
+	 * 与 `/skill:` 加载的技能同一种卡片。
+	 */
+	skill?: string;
 }
 
 export type FlowNode =
-	| { key: string; type: "user"; text: string; reveal: boolean; timestamp?: number }
+	| {
+			key: string;
+			type: "user";
+			text: string;
+			reveal: boolean;
+			timestamp?: number;
+	  }
+	/**
+	 * `/skill:<名字>` 加载的技能：紧跟在用户消息之后的一条独立卡片（属于 agent 侧
+	 * 的流水，和思考块 / 工具卡同一条视觉线），正文只在展开时渲染。
+	 */
+	| {
+			key: string;
+			type: "skill";
+			name: string;
+			body: string;
+	  }
 	| {
 			key: string;
 			type: "assistant";
 			text: string;
 			calls: ToolCard[];
 			reveal: boolean;
-			durationMs?: number;
 			timestamp?: number;
 			tokens?: number;
 			/** 该回答的思考正文（pi-ai thinking 块；为空则不带该字段）。 */
 			thinking?: string;
 			/** 该回答是被中断的（stopReason: aborted，例如服务崩溃/手动停止留下的部分回答）。 */
 			aborted?: boolean;
+			/** 本回合最后一条回答（收尾）；ChatFlow 据此把与前面工具流水的间距拉大一档。 */
+			finale?: boolean;
 	  }
 	| { key: string; type: "assistant-error"; message: string }
 	| { key: string; type: "streaming"; text: string; thinking?: string }
@@ -100,6 +135,12 @@ export type FlowNode =
 	| { key: string; type: "load-earlier" };
 
 // —— 全局快照 ——
+
+/** 待确认的侧栏动作：删除（永久隐藏）或归档（先停运行）。 */
+export interface ConfirmRequest {
+	action: "delete" | "archive";
+	target: ConversationSummary;
+}
 
 export interface AppSnapshot {
 	conversations: readonly ConversationSummary[];
@@ -119,7 +160,9 @@ export interface AppSnapshot {
 	/** 空白态：没有任何会话。 */
 	blank: boolean;
 	toast: string | null;
-	confirmTarget: ConversationSummary | null;
+	confirm: ConfirmRequest | null;
+	/** 侧栏归档显示范围（浏览器本地偏好）：隐藏 / 显示 / 仅看已归档。 */
+	archiveFilter: ArchiveFilter;
 	/** 准入状态：checking → gated / ready（ADR-0004）。 */
 	auth: AuthState;
 	/** 服务端是否启用登录（faux 且未配 STELLA_TOKEN 时为 false）。 */
@@ -133,6 +176,15 @@ const PRESET_KEY = "stella-preset";
 const FAVORITES_KEY = "stella.model-favorites";
 /** 上次打开的会话（刷新/重新登录后回到它，而不是永远回到列表第一条）。 */
 const LAST_CONVERSATION_KEY = "stella-last-conversation";
+
+/** 读取归档筛选偏好；旧值/脏值回落 hide（与 dsh 的隐藏已归档默认一致）。 */
+function loadArchiveFilter(): ArchiveFilter {
+	try {
+		return normalizeArchiveFilter(localStorage.getItem(ARCHIVE_FILTER_KEY));
+	} catch {
+		return "hide";
+	}
+}
 
 function loadBusyEnter(): "queue" | "steer" {
 	try {
@@ -203,6 +255,9 @@ function callCard(
 			: slot?.status === "running" || slot?.status === "pending"
 				? slot.status
 				: "lost";
+	const isError = result?.isError === true;
+	// 读失败（路径不对 / 没权限）只是一次普通工具调用，不冒充「已加载技能」。
+	const skill = isError ? undefined : skillFromToolCall(name, args);
 	return {
 		name,
 		summary: summarizeToolCall(name, args),
@@ -211,8 +266,9 @@ function callCard(
 				? `（模型给出的参数不是合法 JSON：${call.argumentsError}）`
 				: (JSON.stringify(args, null, 2) ?? ""),
 		output: result === undefined ? (slot?.output ?? undefined) : resultText(result),
-		isError: result?.isError === true,
+		isError,
 		status,
+		...(skill === undefined ? {} : { skill }),
 	};
 }
 
@@ -233,6 +289,7 @@ function slotCard(slot: LiveToolSlot, call: ContentBlock | undefined): ToolCard 
 	const name = slot.name ?? call?.name ?? "工具";
 	const args = call?.arguments ?? {};
 	const status = slot.status === "pending" || slot.status === "running" ? slot.status : "lost";
+	const skill = skillFromToolCall(name, args);
 	return {
 		name,
 		summary: summarizeToolCall(name, args),
@@ -240,6 +297,8 @@ function slotCard(slot: LiveToolSlot, call: ContentBlock | undefined): ToolCard 
 		output: slot.output ?? undefined,
 		isError: false,
 		status,
+		// 槽位还没有结果：先按技能卡显示，读失败后由正式条目接管（那时会退回工具卡）。
+		...(skill === undefined ? {} : { skill }),
 	};
 }
 
@@ -275,7 +334,8 @@ export class AppStore {
 		heroEmpty: false,
 		blank: true,
 		toast: null,
-		confirmTarget: null,
+		confirm: null,
+		archiveFilter: loadArchiveFilter(),
 		auth: "checking",
 		authRequired: false,
 	});
@@ -297,6 +357,8 @@ export class AppStore {
 	private source: SseHandle | undefined;
 	private transcript: Transcript<ChatEntry>;
 	private presetsLoadedAt = 0;
+	/** 进行中的新建会话：同 preset + cwd 合并，连点新会话不会发出多个创建请求。 */
+	private creating: { key: string; promise: Promise<void> } | undefined;
 	private contextKey = "";
 	private contextTimer: number | undefined;
 	/** 最近一次收到 SSE 事件（view / ping）的时间；用于心跳超时后主动重连。 */
@@ -310,12 +372,8 @@ export class AppStore {
 	/** 待合帧的流式载荷（正文 + 思考）；rAF 一次写入 streaming 节点。 */
 	private pendingStreaming: StreamingPayload | undefined;
 	private structureSignature = "";
-	/** 本次运行开始时间（busy false→true 时打点），用于「已完成，用时 N 秒」。 */
+	/** 本次运行开始时间（busy false→true 时打点），用于流式行的「正在回答 · N 秒」。 */
 	private runStartedAt: number | undefined;
-	/** 本次运行的 run.first（条目 id 下界），结束时才用得到。 */
-	private activeRunFirst: number | undefined;
-	/** run.first → 用时（毫秒）；仅本端观测到的运行有效（历史运行无时间戳）。 */
-	private runDurations = new Map<number, number>();
 	private listeners = new Map<string, Set<() => void>>();
 
 	constructor() {
@@ -379,12 +437,27 @@ export class AppStore {
 		this.toastTimer = window.setTimeout(() => this.patchApp({ toast: null }), 6000);
 	}
 
-	openConfirm(target: ConversationSummary): void {
-		this.patchApp({ confirmTarget: target });
+	openDeleteConfirm(target: ConversationSummary): void {
+		this.patchApp({ confirm: { action: "delete", target } });
+	}
+
+	openArchiveConfirm(target: ConversationSummary): void {
+		this.patchApp({ confirm: { action: "archive", target } });
 	}
 
 	closeConfirm(): void {
-		this.patchApp({ confirmTarget: null });
+		this.patchApp({ confirm: null });
+	}
+
+	/** 归档筛选只改显示范围（浏览器本地偏好），不动服务端状态。 */
+	setArchiveFilter(filter: ArchiveFilter): void {
+		if (this.app.get().archiveFilter === filter) return;
+		try {
+			localStorage.setItem(ARCHIVE_FILTER_KEY, filter);
+		} catch {
+			/* 仅本次生效 */
+		}
+		this.patchApp({ archiveFilter: filter });
 	}
 
 	// —— 启动 ——
@@ -414,14 +487,22 @@ export class AppStore {
 		void this.loadPresets().catch((error) => this.showError(error));
 		await this.refreshList();
 		const conversations = this.app.get().conversations;
-		// 优先回到上次打开的会话（文件夹/多标签场景下这才符合直觉）；它已被删除或
-		// 不存在时回落列表第一条，避免每次刷新都跳到同一个固定会话。
+		// 优先回到上次打开的会话（文件夹/多标签场景下这才符合直觉）；它已被删除、归档或
+		// 不存在时回落最近可打开的会话，避免每次刷新都跳到同一个固定会话。
+		// 所有会话都已归档时不自动新建：交由空白页的「新会话」按钮，保留归档数据。
 		const remembered = loadLastConversation();
-		const target = conversations.find((conversation) => conversation.id === remembered)?.id ?? conversations[0]?.id;
-		if (target === undefined) {
+		const target =
+			conversations.find((conversation) => conversation.id === remembered && !isArchived(conversation))?.id ??
+			firstOpenable(conversations)?.id;
+		if (target !== undefined) {
+			const summary = conversations.find((conversation) => conversation.id === target);
+			// 空白会话可能创建于新技能加入之前：打开前让服务端按当前目录重定格快照。
+			if (summary !== undefined && isBlank(summary)) await this.refreshBlankConversation(summary.id);
+			this.switchTo(target);
+		} else if (conversations.length === 0) {
 			await this.createConversation();
 		} else {
-			this.switchTo(target);
+			this.clearCurrentConversation();
 		}
 	}
 
@@ -470,7 +551,7 @@ export class AppStore {
 			busy: false,
 			heroEmpty: false,
 			blank: true,
-			confirmTarget: null,
+			confirm: null,
 		});
 	}
 
@@ -485,14 +566,90 @@ export class AppStore {
 		this.patchApp({ presets: response.presets, defaultPreset: response.defaultPreset });
 	}
 
-	async createConversation(preset?: string): Promise<void> {
+	/**
+	 * 新建会话。
+	 *
+	 * 空白会话不算真正的会话（dsh 同构）：已有当前空白时不再新建；有其它可复用的空白
+	 * （同预设、未归档）时直接切过去；都没有才真正创建。并发调用按 preset + cwd 合并。
+	 *
+	 * @param preset 预设 id；缺省用最近一次选择的预设。
+	 * @param cwd 服务端绝对路径：作为新会话的初始工作目录（「新建工作区」用）；缺省为默认工作区。
+	 */
+	async createConversation(preset?: string, cwd?: string): Promise<void> {
 		// 配置文件热更新后，新会话要拿到最新预设；15s 内不重复拉。
 		if (Date.now() - this.presetsLoadedAt > 15_000) await this.loadPresets().catch(() => undefined);
 		const chosen = preset ?? this.lastPreset();
-		const created = await postJson<{ id: number }>("/api/conversations", chosen.length > 0 ? { preset: chosen } : {});
+		const wanted = chosen.length > 0 ? chosen : undefined;
+
+		// 显式 cwd（新建工作区）必须真的落在那个目录，不复用默认工作区的空白。
+		if (cwd === undefined) {
+			const conversations = this.app.get().conversations;
+			const current = conversations.find((conversation) => conversation.id === this.app.get().conversationId);
+			// 列表刷新可能滞后于首条消息：本地已有内容/正在运行时，不能再把当前当成空白。
+			const currentHasContent =
+				this.app.get().busy || this.transcript.items.some((item) => item.kind === "entry");
+			// 当前就是空白：连点新会话只是回到同一个草稿，不产生新会话。
+			if (
+				current !== undefined &&
+				isBlank(current) &&
+				!currentHasContent &&
+				!isArchived(current) &&
+				(wanted === undefined || current.preset == null || current.preset === wanted)
+			) {
+				await this.refreshBlankConversation(current.id);
+				this.requestInputFocus();
+				return;
+			}
+			// 别处还留着一个空白：切过去复用，而不是再建一个空壳。
+			const candidates = currentHasContent
+				? conversations.filter((conversation) => conversation.id !== current?.id)
+				: conversations;
+			const blank = reusableBlank(candidates, wanted);
+			if (blank !== undefined) {
+				// 老空壳的技能快照可能缺后来新增的技能（如 bilibili）：先让服务端重定格。
+				if (await this.refreshBlankConversation(blank.id)) {
+					this.switchTo(blank.id);
+					this.requestInputFocus();
+					return;
+				}
+				// 刷新失败（可能已不是空白/网络异常）：拉最新列表后继续走创建。
+				await this.refreshList().catch(() => undefined);
+			}
+		}
+
+		const key = `${chosen}|${cwd ?? ""}`;
+		if (this.creating?.key === key) return this.creating.promise;
+		const original = this.createFreshConversation(chosen, cwd);
+		let tracked: Promise<void>;
+		tracked = original.finally(() => {
+			if (this.creating?.promise === tracked) this.creating = undefined;
+		});
+		this.creating = { key, promise: tracked };
+		return tracked;
+	}
+
+	/** 真正向服务端创建一个新会话（空白复用与并发合并由调用方负责）。 */
+	private async createFreshConversation(chosen: string, cwd: string | undefined): Promise<void> {
+		const body: { preset?: string; cwd?: string } = {};
+		if (chosen.length > 0) body.preset = chosen;
+		if (cwd !== undefined && cwd.length > 0) body.cwd = cwd;
+		const created = await postJson<{ id: number }>("/api/conversations", body);
 		await this.refreshList();
 		this.switchTo(created.id);
 		this.requestInputFocus();
+	}
+
+	/**
+	 * 复用空白会话前刷新服务端快照：按当前技能目录重写 `SkillSnapshot`，
+	 * 并按预设重新解析能力。空白没有历史，不会破坏提示缓存。
+	 */
+	private async refreshBlankConversation(id: number): Promise<boolean> {
+		try {
+			const result = await postOk(`/api/conversations/${id}/reuse`);
+			return result.ok;
+		} catch {
+			return false;
+		}
 	}
 
 	lastPreset(): string {
@@ -512,6 +669,12 @@ export class AppStore {
 	}
 
 	switchTo(id: number): void {
+		// 已归档会话不可打开（与 dsh 一致）：先取消归档，再进入。
+		const target = this.app.get().conversations.find((conversation) => conversation.id === id);
+		if (target !== undefined && isArchived(target)) {
+			this.showToast("已归档会话不可打开，请先取消归档。");
+			return;
+		}
 		this.source?.close();
 		this.source = undefined;
 		window.clearInterval(this.watchdog);
@@ -523,8 +686,6 @@ export class AppStore {
 		this.pendingStreaming = undefined;
 		this.structureSignature = "";
 		this.runStartedAt = undefined;
-		this.activeRunFirst = undefined;
-		this.runDurations.clear();
 		this.clearFlow();
 		this.patchApp({
 			conversationId: id,
@@ -556,30 +717,83 @@ export class AppStore {
 	async deleteConversation(id: number): Promise<void> {
 		await fetchJson(`/api/conversations/${id}`, { method: "DELETE" });
 		await this.refreshList();
-		if (this.app.get().conversationId === id) {
-			const next = this.app.get().conversations[0]?.id;
-			if (next === undefined) {
-				this.source?.close();
-				this.source = undefined;
-				window.clearInterval(this.watchdog);
-				this.watchdog = undefined;
-				this.view = null;
-				this.transcript.reset();
-				this.clearFlow();
-				// 先落 "没有会话" 的身份，再 publish：publish 会据此派生 blank / heroEmpty
-				//（反过来会让 publish 读到旧 conversationId，空白态按钮与禁用态都不出现）
-				this.patchApp({
-					conversationId: undefined,
-					connected: false,
-					context: null,
-					preset: null,
-					workspace: undefined,
-				});
-				this.publish();
-			} else {
-				this.switchTo(next);
-			}
+		if (this.app.get().conversationId === id) await this.leaveCurrentConversation();
+	}
+
+	/** 归档：可恢复的隐藏；运行中的会话由服务端先停止（已生成内容保留）。 */
+	async archiveConversation(id: number): Promise<void> {
+		const target = this.app.get().conversations.find((conversation) => conversation.id === id);
+		if (target === undefined) return;
+		const wasBusy = this.app.get().conversationId === id && this.app.get().busy;
+		const result = await postOk(`/api/conversations/${id}/archive`);
+		if (!result.ok) {
+			this.showToast(result.error);
+			return;
 		}
+		await this.refreshList();
+		if (this.app.get().conversationId === id) await this.leaveCurrentConversation();
+		this.showToast(
+			`${wasBusy ? "已停止并归档" : "已归档"}「${sessionTitle(target)}」，可在筛选「显示已归档」中恢复。`,
+		);
+	}
+
+	/** 侧栏归档动作：运行中先确认（会把运行停掉），空闲时直接归档。 */
+	requestArchive(target: ConversationSummary): void {
+		if (this.app.get().conversationId === target.id && this.app.get().busy) {
+			this.openArchiveConfirm(target);
+			return;
+		}
+		void this.archiveConversation(target.id).catch((error) => this.showError(error));
+	}
+
+	async unarchiveConversation(id: number): Promise<void> {
+		const target = this.app.get().conversations.find((conversation) => conversation.id === id);
+		const result = await postOk(`/api/conversations/${id}/unarchive`);
+		if (!result.ok) {
+			this.showToast(result.error);
+			return;
+		}
+		await this.refreshList();
+		this.showToast(`已取消归档${target === undefined ? "" : `「${sessionTitle(target)}」`}。`);
+	}
+
+	/**
+	 * 当前会话不可再用（被删除或归档）：切到最近可打开的会话；没有就回到空白态。
+	 * 已经落定 conversationId 再 publish，空白态按钮与禁用态才能派生正确。
+	 */
+	private async leaveCurrentConversation(): Promise<void> {
+		if (this.app.get().conversationId === undefined) return;
+		const next = firstOpenable(this.app.get().conversations);
+		if (next !== undefined) {
+			if (isBlank(next)) await this.refreshBlankConversation(next.id);
+			this.switchTo(next.id);
+			return;
+		}
+		this.clearCurrentConversation();
+	}
+
+	/** 断开当前会话、丢弃转写与节点，回到「没有打开的会话」的空白态。 */
+	private clearCurrentConversation(): void {
+		this.source?.close();
+		this.source = undefined;
+		window.clearInterval(this.watchdog);
+		this.watchdog = undefined;
+		this.view = null;
+		this.transcript.reset();
+		this.contextKey = "";
+		this.framePending = false;
+		this.pendingStreaming = undefined;
+		this.structureSignature = "";
+		this.runStartedAt = undefined;
+		this.clearFlow();
+		this.patchApp({
+			conversationId: undefined,
+			connected: false,
+			context: null,
+			preset: null,
+			workspace: undefined,
+		});
+		this.publish();
 	}
 
 	// —— SSE ——
@@ -706,16 +920,11 @@ export class AppStore {
 		const signature = this.computeSignature(items, live, inbox.length);
 		const structural = signature !== this.structureSignature;
 
-		// 用时打点：busy 起始记录开始时间与该 run 的 first；结束把耗时记到 run.first 上
+		// 计时打点：只服务流式行的「正在回答 · N 秒」，落定后清零。
 		if (busy && this.runStartedAt === undefined) {
 			this.runStartedAt = Date.now();
-			this.activeRunFirst = run?.first;
 		} else if (!busy && this.runStartedAt !== undefined) {
-			const elapsed = Date.now() - this.runStartedAt;
 			this.runStartedAt = undefined;
-			const runFirst = this.activeRunFirst;
-			this.activeRunFirst = undefined;
-			if (runFirst !== undefined) this.runDurations.set(runFirst, elapsed);
 		}
 
 		const heroEmpty =
@@ -804,15 +1013,27 @@ export class AppStore {
 			}
 			const entry = item.entry;
 			switch (entry.kind) {
-				case "pi.user": {
+				case "pi.user":
+				case SKILL_ENTRY_KIND: {
 					const userMsg = entry.model?.[0];
+					const skill = entry.kind === SKILL_ENTRY_KIND ? readSkillEntryData(entry) : undefined;
 					pushEntryNode(entry, {
 						key: `e:${entry.id}`,
 						type: "user",
-						text: extractText(userMsg),
+						// 技能条目：气泡里只放用户当时写的要求，技能正文收进技能行。
+						text:
+							skill === undefined
+								? extractText(userMsg)
+								: skill.request.length > 0
+									? skill.request
+									: `请按技能「${skill.name}」的说明执行。`,
 						reveal: false,
 						timestamp: userMsg?.timestamp,
 					});
+					// 技能卡跟在用户消息后面，读作「agent 接下了这个技能」，而不是消息前缀。
+					if (skill !== undefined) {
+						nodes.push({ key: `s:${entry.id}`, type: "skill", name: skill.name, body: skill.body });
+					}
 					break;
 				}
 				case "pi.assistant": {
@@ -839,7 +1060,6 @@ export class AppStore {
 						text: extractText(message),
 						calls,
 						reveal: false,
-						durationMs: message?.durationMs ?? this.durationFor(entry.id),
 						timestamp: message?.timestamp,
 						tokens: message?.usage?.totalTokens,
 						...(thinking.length > 0 ? { thinking } : {}),
@@ -868,6 +1088,28 @@ export class AppStore {
 		if (lastResponse >= 0) {
 			const node = nodes[lastResponse];
 			if (node !== undefined && node.type === "assistant") nodes[lastResponse] = { ...node, reveal: true };
+		}
+
+		// finale：每个回合最后一条带正文的回答（还在流式 / 运行中的回合不算收尾）。
+		// ChatFlow 用它把「工具流水 → 最终回答」的间距拉大一档，区别于同组内的 8px。
+		{
+			const liveTail = streaming !== undefined || busy;
+			let marked = false;
+			for (let index = nodes.length - 1; index >= 0; index--) {
+				const node = nodes[index];
+				if (node === undefined) continue;
+				if (node.type === "user") {
+					marked = false;
+					continue;
+				}
+				if (marked) continue;
+				// 当前未完成的回合：回答落地时再标，避免中途间距跳动
+				if (liveTail && index > lastUser) continue;
+				if (node.type === "assistant" && node.text.length > 0) {
+					nodes[index] = { ...node, finale: true };
+					marked = true;
+				}
+			}
 		}
 
 		// 流式节点 / 运行中工具槽位 / 运行状态行 / 错误卡片 / 停止行
@@ -919,15 +1161,6 @@ export class AppStore {
 		const runningAt = keys.indexOf("running");
 		const next = runningAt < 0 ? [...keys, "streaming"] : [...keys.slice(0, runningAt), "streaming", ...keys.slice(runningAt)];
 		this.keys.set(next);
-	}
-
-	/** assistant 条目 id → 其所属运行的用时（取 ≤ id 的最大 run.first）。 */
-	private durationFor(entryId: number): number | undefined {
-		let bestKey: number | undefined;
-		for (const key of this.runDurations.keys()) {
-			if (key <= entryId && (bestKey === undefined || key > bestKey)) bestKey = key;
-		}
-		return bestKey === undefined ? undefined : this.runDurations.get(bestKey);
 	}
 
 	/** 非结构变更时：更新工具槽位节点的 output（运行中工具输出流）。 */
@@ -1002,7 +1235,7 @@ export class AppStore {
 		}
 		const busy = this.view?.docs["pi.live"]?.run != null;
 		const whenBusy = busy ? this.modeForGesture(gesture) : undefined;
-		await this.submitWithRequest(content, crypto.randomUUID(), whenBusy);
+		await this.submitWithRequest(content, newRequestId(), whenBusy);
 	}
 
 	async submitWithRequest(
@@ -1031,7 +1264,7 @@ export class AppStore {
 		const result = await postOk(`/api/conversations/${id}/messages`, {
 			content: request.length > 0 ? request : `请按技能「${skill}」的说明执行。`,
 			skill,
-			requestId: crypto.randomUUID(),
+			requestId: newRequestId(),
 			...(whenBusy === undefined ? {} : { whenBusy }),
 		});
 		if (!result.ok) {
@@ -1072,7 +1305,7 @@ export class AppStore {
 			case "skill": {
 				const [name, ...rest] = command.args.split(/\s+/).filter((part) => part.length > 0);
 				if (name === undefined) {
-					this.showToast("用法：/skill <名字> [要求]");
+					this.showToast("请用 /skill:<名字> 指定要加载的技能");
 					return;
 				}
 				await this.submitSkill(name, rest.join(" "));
@@ -1119,7 +1352,7 @@ export class AppStore {
 	/** 轮次数与回答步数（引用稳定：值不变则返回同一快照，供 useSyncExternalStore 使用）。 */
 	getRunStats(): { rounds: number; steps: number } {
 		const entries = this.transcript.items.flatMap((item) => (item.kind === "entry" ? [item.entry] : []));
-		const rounds = entries.filter((entry) => entry.kind === "pi.user").length;
+		const rounds = entries.filter((entry) => entry.kind === "pi.user" || entry.kind === SKILL_ENTRY_KIND).length;
 		const steps = entries.filter((entry) => entry.kind === "pi.assistant").length;
 		const prev = this.runStats;
 		if (prev.rounds === rounds && prev.steps === steps) return prev;
@@ -1200,7 +1433,7 @@ export class AppStore {
 			this.explainWithdrawFailure(result);
 			return;
 		}
-		const ok = await this.submitWithRequest(item.text, crypto.randomUUID(), "steer");
+		const ok = await this.submitWithRequest(item.text, newRequestId(), "steer");
 		if (ok) this.showToast("已改为插话发送");
 	}
 
@@ -1210,7 +1443,7 @@ export class AppStore {
 			this.explainWithdrawFailure(result);
 			return;
 		}
-		await this.submitWithRequest(text, crypto.randomUUID(), item.mode === "steer" ? "steer" : undefined);
+		await this.submitWithRequest(text, newRequestId(), item.mode === "steer" ? "steer" : undefined);
 	}
 
 	// —— 模型 ——
@@ -1283,15 +1516,16 @@ export class AppStore {
 		}
 	}
 
-	async resetWorkspace(): Promise<void> {
+	async resetWorkspace(): Promise<{ ok: boolean; error?: string; settings?: WorkspaceSettings }> {
 		const id = this.app.get().conversationId;
-		if (id === undefined) return;
+		if (id === undefined) return { ok: false };
 		try {
 			const settings = await putJson<WorkspaceSettings>(`/api/conversations/${id}/settings`, { cwd: null });
 			this.patchApp({ workspace: settings });
 			this.showToast(`已恢复默认工作区：${settings.cwd}`);
+			return { ok: true, settings };
 		} catch (error) {
-			this.showError(error);
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
 		}
 	}
 
@@ -1359,22 +1593,6 @@ export class AppStore {
 		return pending;
 	}
 
-	/** 引用到输入框：把消息文本填入 composer 草稿（纯前端，不外发）。 */
-	quoteToInput(text: string): void {
-		this.draft = text;
-		this.emit("draft-set");
-		this.requestInputFocus();
-	}
-
-	/** composer 草稿（引用功能写入；Composer 订阅 draft-set 后同步到本地 state）。 */
-	private draft = "";
-
-	takeDraft(): string {
-		const value = this.draft;
-		this.draft = "";
-		return value;
-	}
-
 	showError(error: unknown): void {
 		this.showToast(error instanceof Error ? error.message : String(error));
 	}
@@ -1384,18 +1602,20 @@ export class AppStore {
 function shallowEqualNode(a: FlowNode, b: FlowNode): boolean {
 	if (a.type !== b.type) return false;
 	if (a.type === "user" && b.type === "user") return a.text === b.text && a.reveal === b.reveal && a.timestamp === b.timestamp;
+	if (a.type === "skill" && b.type === "skill") return a.name === b.name && a.body === b.body;
 	if (a.type === "assistant" && b.type === "assistant") {
-		if (a.durationMs !== b.durationMs || a.timestamp !== b.timestamp || a.tokens !== b.tokens) return false;
+		if (a.timestamp !== b.timestamp || a.tokens !== b.tokens) return false;
 		if (a.aborted !== b.aborted) return false;
+		if (a.finale !== b.finale) return false;
 		if (a.thinking !== b.thinking) return false;
 		return a.text === b.text && a.reveal === b.reveal && a.calls.length === b.calls.length && a.calls.every((card, index) => {
 			const other = b.calls[index];
-			return other !== undefined && card.name === other.name && card.summary === other.summary && card.status === other.status && card.isError === other.isError && card.output === other.output && card.argsText === other.argsText;
+			return other !== undefined && card.name === other.name && card.summary === other.summary && card.status === other.status && card.isError === other.isError && card.output === other.output && card.argsText === other.argsText && card.skill === other.skill;
 		});
 	}
 	if (a.type === "streaming" && b.type === "streaming") return a.text === b.text && a.thinking === b.thinking;
 	if (a.type === "tool" && b.type === "tool") {
-		return a.card.name === b.card.name && a.card.summary === b.card.summary && a.card.status === b.card.status && a.card.output === b.card.output && a.card.isError === b.card.isError;
+		return a.card.name === b.card.name && a.card.summary === b.card.summary && a.card.status === b.card.status && a.card.output === b.card.output && a.card.isError === b.card.isError && a.card.skill === b.card.skill;
 	}
 	if (a.type === "error" && b.type === "error") return a.reason === b.reason && a.detail === b.detail;
 	if (a.type === "stopped" && b.type === "stopped") return a.text === b.text;

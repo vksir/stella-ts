@@ -26,8 +26,21 @@ export interface SkillDiagnostic {
 	readonly path: string;
 }
 
+/**
+ * 一次重名（跨技能根或同一根内）。技能名必须唯一：先扫到的保留，另一份跳过；
+ * 创建会话时宿主据此打警告——那是清单定格的时刻，用户能对上号。
+ */
+export interface SkillDuplicate {
+	readonly name: string;
+	/** 保留的 `SKILL.md`。 */
+	readonly keptPath: string;
+	/** 被忽略的 `SKILL.md`。 */
+	readonly skippedPath: string;
+}
+
 /** 一次扫描的结果。 */
 export interface SkillScan {
 	readonly skills: readonly Skill[];
 	readonly diagnostics: readonly SkillDiagnostic[];
+	readonly duplicates: readonly SkillDuplicate[];
 }

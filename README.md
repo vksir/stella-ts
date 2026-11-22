@@ -7,8 +7,9 @@ Stella 是一个万用日常型 Web Agent：通过浏览器页面对话，能读
 ## 目录结构
 
 ```
+skills/   内置技能（随代码发布、只读；用户技能在 data/skills/）
 server/   服务端（Node 24、TS ESM、Hono + @hono/node-server、pi-durable Harness）
-web/      前端（React 18 + Vite 6；渲染内核参考 dsh：每 key 订阅 + 增量 Markdown；外观为纸感三栏工作台）
+web/      前端（React 18 + Vite 6；渲染内核参考 dsh：每 key 订阅 + 增量 Markdown；外观按 dsh 骨架的现代三栏工作台）
 data/     运行时数据（SQLite 数据库、默认工作区 data/workspace、技能目录 data/skills，已 gitignore）
 ```
 
@@ -55,6 +56,7 @@ cp .env.example .env   # 然后编辑 .env
 | `npm run build` | 构建 server（tsc）与 web（vite build） |
 | `npm start` | 运行构建产物（同时伺服 web/dist） |
 | `npm test` | 跑全部测试（零网络零 key）；`test:server` / `test:web` 可单跑 |
+| `npm run test:e2e` | 真实浏览器 E2E（需要运行中的 web + 推理模型 + login key）；见 `web/e2e/README.md` |
 | `npm run typecheck` | 两个 workspace 的 tsc strict 检查 |
 
 ## 访问控制（登录密钥）
@@ -85,6 +87,10 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
 - **SSE 需要反代关闭缓冲**：应用已发 `X-Accel-Buffering: no`，nginx 仍需
   `proxy_buffering off; proxy_read_timeout 1h; proxy_http_version 1.1;`，否则流式回答会攒成整批。
 - **TLS 由反向代理终止**：Stella 自身不提供 HTTPS，直连公网等于明文传密钥。
+- **明文 HTTP 部署时浏览器没有安全上下文 API**：`crypto.randomUUID()`、`navigator.clipboard` 这类接口
+  只在 HTTPS 或 localhost 下存在（`npm run dev` 走 localhost，所以本地测不出来）。前端已收口到
+  `web/src/platform.ts`：请求 ID 退回 `crypto.getRandomValues`，复制退回隐藏 textarea + `execCommand`。
+  新增前端功能时不要直接用这两个 API。
 - 实现取舍见 [`docs/adr/0004-login-key-over-trusted-localhost.md`](docs/adr/0004-login-key-over-trusted-localhost.md)。
 
 ## 配置项（`.env`，只读 cwd 与仓库根两级）
@@ -99,7 +105,7 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
 | `STELLA_REQUIRE_HTTPS` | `1` 时除 `/api/health` 外所有 `/api` 请求都要求可信 `X-Forwarded-Proto: https`；非回环监听未显式设置时启动失败，显式 `0` 才允许明文（自担风险） |
 | `STELLA_WEB_DIST` | 前端构建产物目录，默认 `../web/dist`（相对进程 cwd；不从 `server/` 启动时必须显式指定） |
 | `STELLA_TOKEN` | 登录密钥，至少 32 字符。缺省时首次启动自动生成 43 字符密钥并写入 `.env`；短于 32 字符启动失败；改这一行并重启可让所有浏览器重新登录 |
-| `STELLA_DATA_DIR` | 数据目录（SQLite + 默认工作区 + `stella.config.json`），默认 `./data`（相对 server 进程 cwd） |
+| `STELLA_DATA_DIR` | 数据目录（SQLite + 默认工作区 + `stella.config.json`），默认 `./data`（相对 server 进程 cwd，即 `server/data`）。仓库 `.env` 里写作 `../data`，让它落在仓库根的 `data/` |
 | `STELLA_ATTRIBUTION_URL` | 模型请求 attribution 的 url（OpenRouter 排行分组），缺省 `http://localhost` |
 | `STELLA_FAUX` | `1` 时 faux provider + 内存存储（免 key 体验/测试） |
 | `STELLA_FAUX_RATE` | faux 模式下的流式速率（tokens/s），用于观察排队/停止；不配则瞬时完成 |
@@ -130,22 +136,37 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
 三者**互不推导**，配置时要自己保持一致：
 
 - `tools` 过滤**工具列表**（模型能调用什么）。
-- `extensions` 决定装载哪些**扩展**；扩展还会往系统提示里注入 section（例如 `codemode`
-  扩展注入的 code mode 说明段、`stella-persona` 注入人设段）。
+- `extensions` 决定装载哪些**扩展**；扩展还会往系统提示里注入 section（例如 `stella-persona`
+  注入人设段），也会改写工具声明（例如 `codemode` 扩展给每个可脚本化的工具描述末尾加一行
+  ``Codemode: `tools.<name>(args)` resolves to …``）。
 - `skills` 决定哪些**技能**可用；技能只把名字、描述与 `SKILL.md` 路径放进系统提示，
   正文由模型用 `read` 按需读取。
-- 因此「只保留 `read` 工具」不会自动删掉 code mode 的提示词段——模型会读到一份指向
-  不存在工具的说明。示例配置里的 `readonly` 预设因此同时把 `extensions` 收窄为
-  `["stella-persona"]`。
+- 因此「只保留 `read` 工具」时，code mode 的调用提示只跟着剩下的工具走，不会留下指向
+  不存在工具的说明；但 `codemode` 工具仍在预设里时模型仍可写脚本。示例配置里的 `readonly`
+  预设因此同时把 `extensions` 收窄为 `["stella-persona"]`。
 
-已安装扩展名：`stella-persona`（人设）、`stella-skills`（技能索引）、`codemode`（代码模式）、
-`subagent`（子代理）。`null` / 缺省 = 跟随宿主默认（全部装载）；`[]` = 全部不装。
-`stella-skills` 在预设有可用技能时自动加入，不需要手写。
+已安装扩展名：`stella-persona`（人设）、`stella-workspace`（工作目录）、`stella-skills`（技能索引）、
+`codemode`（代码模式）、`subagent`（子代理）。`null` / 缺省 = 跟随宿主默认（全部装载）；
+`[]` = 全部不装。`stella-skills` 在预设有可用技能时自动加入，`stella-workspace` 总是补上，
+都不需要手写——后者往系统提示里放一段 `<cwd>`（本次请求的工作目录），对齐 pi，
+免得模型把相对路径当成技能目录里的相对路径。
 
 ### 技能（skills）
 
-技能放在 `data/skills/<名字>/SKILL.md`（`$STELLA_DATA_DIR/skills`），格式与 pi / Claude Code
-的 Agent Skills 规范一致：
+技能有两个来源，扫描后合并成一份清单：
+
+- **内置技能** `skills/<名字>/SKILL.md`：随代码发布、只读，升级时随之更新。
+- **用户技能** `data/skills/<名字>/SKILL.md`：运行时数据（`$STELLA_DATA_DIR/skills`），
+  管理页显示的就是它（`GET /api/skills` 的 `dir`；内置目录是 `builtinDir`）。
+
+**技能名必须唯一**：内置在前、用户在后，重名时保留先扫到的那份，另一份跳过并记进扫描诊断，
+创建会话时控制台再警告一次（清单定格的时刻）。想改行为就换个名字，不要靠覆盖。
+
+格式与 pi / Claude Code 的 Agent Skills 规范一致，自带的内置技能 `create-skill` 就是一份写法指南
+（模型会在用户要加技能时读到它）。另一个内置技能是 `bilibili`：读 B 站视频字幕，字幕要登录态时
+用自带的 `scripts/bili_login.py` 扫码——二维码落成图片后由网页自己取字节显示（`start` 先出图、
+`wait` 再轮询），本地与远程访问都能扫；脚本不弹任何窗口（服务器可能是无桌面的 Linux），也从不把
+二维码画进终端或读进上下文。
 
 ```markdown
 ---
@@ -167,33 +188,91 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
   `stella.config.json` 的 `presets[].skills`（`null` = 全部；全选保存时写 `null`，
   以后新增的技能才自动启用）。改预设只影响之后新建的会话。
 - `GET /api/skills` 返回扫描结果与坏文件诊断（每次请求重扫一次）；坏技能只记警告，不阻止启动。
+- 内置目录不存在时静默跳过（自定义部署可以不发布它），可用 `STELLA_BUILTIN_SKILLS_DIR` 覆盖。
 - 升级前创建的会话没有技能快照，系统提示里不会有技能段；新建会话即可。子代理子会话同样
   不继承父会话的技能快照。
+
+### 提示词（`server/src/prompt/`）
+
+模型可见文案（人设、`<cwd>`、技能索引、工具描述后缀、工具返回与工具错误、`/skill:` 注入时的包装文字）集中在 `server/src/prompt/`，按扩展一文件、一律英文；扩展代码只从那里取字符串，不内联。
+读哪份、写什么见 [`server/src/prompt/README.md`](server/src/prompt/README.md)；改文案前必须先按
+[`docs/prompt-review.md`](docs/prompt-review.md) 出一版前后对比表。文案被
+`server/test/prompt-copy.test.ts` 钉住，改字就会红。
+
+技能正文（`SKILL.md`）必须随技能目录发布，不在 prompt 包里，也不是提示词：不出前后对比、不需
+审核、不要求英文，当普通文档写。
 
 - **预设**：创建会话时选择的一套能力与人设（扩展、工具、`instructions`、`maxTurns`），按名字
   引用已安装的扩展/工具；模型与工作目录仍由会话设置独立控制。解析结果写进 `pi.agent`，
   因此改预设只影响之后新建的会话。内置 `standard`（全部工具）；配置文件可覆盖同名或新增。
-- **`/compact [说明]`**：手动压缩当前上下文，可带保留提示；忙时摘要按 pi-durable 语义在下一
+
+- **`/compact`**：手动压缩当前上下文，可在后面附一句保留提示；忙时摘要按 pi-durable 语义在下一
   轮次边界落位。
-- **`/skill:<名字> [要求]`**（也接受 `/skill 名字`）：把该技能的 `SKILL.md` 正文拼在要求前面
+- **`/skill:<名字>`**（也接受 `/skill 名字`）：把该技能的 `SKILL.md` 正文拼在后面的要求前面
   发给模型；只在本会话创建时的技能清单里查找。`disable-model-invocation` 的技能不进系统提示，
-  只能这样手动加载。
+  只能这样手动加载。这条输入写成自定义条目 `stella.skill`（载荷带技能名、要求与正文），
+  气泡里只留用户写的要求，技能正文收进一行「技能行」点开看（模型上下文不变：条目的模型消息
+  仍是完整正文）。
 - **续跑**：失败后重试改为 `POST /messages { "continue": true }`，不新增用户消息。
 - **排队/插话**：运行中发送默认排队；`whenBusy: "steer"` 在当前工具轮次后插入，
   `"reject"` 忙时返回 409。`DELETE /conversations/:id/submissions/:id` 撤回排队提交。
 - **上下文占用**：`GET /api/conversations/:id/context` 返回已用 token、窗口、百分比与
   系统/工具/消息分解（优先 provider usage，缺失时启发式估算）。
+- **上下文页**：会话头部的「上下文」Tab 展示模型请求的前缀——系统提示词（服务端回放
+  `pi.system` 条目，与发给 provider 的文本一致，原样展示）与工具声明（名称 / 说明 /
+  参数 JSON Schema，逐个可展开）。`GET /api/conversations/:id/prompt` 提供数据；前缀在
+  会话创建后基本固定（前缀缓存的前提），只在打开视图时取一次。
+
+### 工作目录（服务端路径选择）
+
+输入卡左侧的目录 chip 与侧栏的工作区行都能打开工作目录选择器。它列的是**服务端**的
+文件系统，而不是浏览器所在机器：远程部署时看到的就是远程 Linux / Windows 主机的路径。
+
+- 面包屑、上一级、主目录 / 默认工作区 / 盘符快捷位置用于逐级发现路径；点一行进入子目录，
+  「选用此目录」选中的是当前列出的这一层。路径输入框只作为粘贴或手输的补充，提交后同样由
+  服务端校验绝对路径、存在性与目录类型，错误直接显示在弹层里。
+- 「新建文件夹」在当前层创建一个子目录（非递归），创建后直接进入；「恢复默认」回到
+  `data/workspace`。保存成功后立即对后续工具调用生效（无需重启会话）。
+- 侧栏「工作区」标题右侧的文件夹加号是**新建工作区**：打开同一个选择器，选中目录后会
+  以它为初始工作目录新建一个会话并立即打开（模型与预设沿用当前选择）。Stella 没有独立的
+  workspace 实体，「工作区」就是会话的工作目录；对应 API 是 `POST /api/conversations`
+  的 `{ cwd }` 字段（服务端校验绝对路径、存在性与目录类型）。
+- API：`GET /api/fs/directories?path=<服务端绝对路径>`（缺省主目录）返回
+  `path / parent / home / workspace / platform / separator / roots / crumbs / entries / truncated`；
+  `POST /api/fs/directories` body `{ path, name }` 创建一级子目录。只列目录（含指向目录的
+  符号链接），不返回文件内容；单层最多 1000 项，超出时 `truncated` 为 true。
+- **对话里的本机图片**：`![说明](C:/path/qr.png)` 这种绝对路径会被网页渲染成真图片；字节走
+  `GET /api/fs/image?path=<绝对路径>`（只认图片扩展名，单文件 ≤ 20 MB，`no-store`）。模型只写
+  路径、像素不进上下文，远程访问也能看到服务端的截图与二维码（ADR-0013）。
+
+### 会话管理（归档 / 筛选 / 删除）
+
+侧栏的会话行悬停出现两个动作：归档与删除；分节标题的筛选按钮切换列表的归档显示范围：
+
+- **归档**：可恢复的收起。`POST /api/conversations/:id/archive` 先把运行停掉（已生成的内容
+  保留，语义同「停止」），再写会话元数据的 `archived` 标记。默认「隐藏已归档」看不到它；
+  切到「显示已归档」可看到置灰行，用「取消归档」恢复到原来的时间位置。归档不改变
+  `updatedAt`，也不删除任何消息。已归档会话不可打开，需先取消归档。
+- **筛选**：隐藏已归档（默认）/ 显示已归档 / 仅看已归档三档；选择存浏览器本地，搜索跟随
+  当前范围（不会把被筛掉的会话搜出来）。所有会话都已归档时，侧栏给出去「看已归档」或
+  新建会话的入口，不会自动清掉归档数据。
+- **删除**：永久隐藏（tombstone），从列表永久消失且不提供恢复入口；与归档是两件事。
+  归档运行中的会话会先确认（说明将停止运行），删除仍走单独的确认弹窗。
+- **空白会话**：新建后未发首条消息的会话不算会话——侧栏不显示、搜索不匹配；点「新会话」
+  会复用当前或其它同预设的未归档空白，连点只会回到同一个草稿。复用前由服务端按当前
+  预设与技能目录重定格能力/技能快照（老空壳因此能拿到后来新增的 bilibili 等技能）；
+  首条消息发出后标题生成，下次列表刷新才出现。显式「新建工作区」（带 cwd）不复用默认工作区的空白。
 
 ## 架构一览
 
 - **服务端权威**：客户端只 POST 当前这条新消息，不带历史；会话、消息历史与所选模型都在服务端（pi-durable Conversation 的转写条目）。
 - **SSE 下行 + POST 上行**（无 WebSocket）：`GET /api/conversations/:id/events` 先推 watch 的初始 view，之后每次 commit 推送新 view。view 的 `entries` 只是窗口：客户端用 `web/src/store/transcript.ts`（与 pi-durable `ConversationTranscript` 同构）累加整段转写，断线重连带 `?from=` 只补错过的新条目，超过窗口上限的部分显式标缺口并用 `/entries?after=&upTo=` 补齐；向前翻页用 `hasMore`，不按条目 ID 推算。
-- **交互**：运行中发送默认排队（composer 上方的队列条，逐项插话/编辑/删除），Ctrl/Cmd+Enter 用另一种投递方式；失败后的「续跑」走 `{ continue: true }`，不重复用户消息；`/compact [说明]` 是手动压缩指令。
-- **指令**：输入框里以 `/` 开头的单行输入由客户端本地执行，不进消息流。敲下 `/`（尚未输入到参数）时 composer 上方弹出可选指令表，↑↓ 选、Enter/Tab 补全、Esc 关闭、点选也行；当前有 `/compact [说明]`（压缩）、`/new`（新建会话）与运行中才出现的 `/stop`（停止）。未登记的名字（`/usr/bin`）仍当普通消息发给模型。
+- **交互**：运行中发送默认排队（composer 上方的队列条，逐项插话/编辑/删除），Ctrl/Cmd+Enter 用另一种投递方式；失败后的「续跑」走 `{ continue: true }`，不重复用户消息；`/compact` 是手动压缩指令。
+- **指令**：输入框里以 `/` 开头的单行输入由客户端本地执行，不进消息流。敲下 `/`（尚未输入到参数）时 composer 上方弹出可选指令表，↑↓ 选、Enter/Tab 补全、Esc 关闭、点选也行；当前有 `/compact`（压缩）、`/new`（新建会话）、`/skill:<名字>`（每个可用技能一条）与运行中才出现的 `/stop`（停止）。未登记的名字（`/usr/bin`）仍当普通消息发给模型。
 - **预设**：创建会话时从侧栏选择（配置文件可新增），能力解析进 `pi.agent` 后显示为 composer 的只读 chip。
 - **上下文/花费**：composer 的上下文环与右侧详情栏都显示占用（优先 provider usage，缺失时启发式估算），点开看系统/工具/消息分解与累计 token/成本。
-- **工具**：`read`/`write`/`edit`/`bash`（read 带图片处理器）、`codemode`（QuickJS 沙箱，脚本调用工具）、`subagent`（前台子代理，子会话拥有独立上下文）；经 `NodeExecutionEnv` 在会话工作目录直接执行（本机部署、无沙箱，见 ADR）。`StellaGuard` 只拦毁灭性命令，能力边界由预设负责。新会话工作目录缺省为默认工作区 `data/workspace`。
-- **技能**：`data/skills/<名字>/SKILL.md` 里的 name/description 被渲染进系统提示，正文由模型 `read` 按需读取；清单在创建会话时定格进会话文档，目录变化只影响新会话（ADR-0005）。
+- **工具**：`read`/`write`/`edit`/`bash`（read 带图片处理器）、`codemode`（QuickJS 沙箱，脚本调用工具）、`subagent`（前台子代理，子会话拥有独立上下文）；经 `NodeExecutionEnv` 在会话工作目录直接执行（服务端执行、无沙箱，见 ADR）。`StellaGuard` 只拦毁灭性命令，能力边界由预设负责。新会话工作目录缺省为默认工作区 `data/workspace`。
+- **技能**：两个目录合并扫描——内置 `skills/`（随代码发布，自带 `create-skill`、`bilibili`）与用户 `data/skills/`；name/description 被渲染进系统提示，正文由模型 `read` 按需读取；重名不允许（保留先扫到的，创建会话时警告）；清单在创建会话时定格进会话文档，目录变化只影响新会话（ADR-0005、ADR-0008）。
 - **人设**：英语 section（万用日常型助手、回复跟随用户语言），不偏向编程。
 - **持久化**：`data/stella.sqlite`（`node:sqlite`）；重启后 `harness.resume()` 续跑未完成的运行。
 - **前端渲染内核**（参考 DeepSeek Harness，见 ADR-0003）：React 18 + 自研 store（`useSyncExternalStore`，不引状态管理库/组件库/Tailwind）。
@@ -201,10 +280,12 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
   - Markdown 走**冻结块增量解析**（`mdast-util-from-markdown` + GFM，末尾 2 块之外冻结），每 chunk 只重 parse 尾部切片；React key 取块源文本起始偏移，跨冻结边界不 remount。
   - 流式更新走 rAF 合帧（一帧至多一次）；受控输入同步通知，textarea 不跳光标。
   - 代码高亮用 shiki（JS 正则引擎、无 WASM），按需动态加载（主包 ~300KB）；落定整块高亮，流式中走 `StreamingHighlightSession`（行级缓存 + grammar 状态续接）。
-  - 观感层为单一 `style.css`（纸白 / 墨色 / 苔绿 / 暖沙的纸感 token 体系，见 ADR-0006）：三栏布局（侧栏 / 对话 / 详情栏），<1280px 详情变抽屉、<900px 侧栏变抽屉；浅色为验收基准，深色是同一套 token 的夜间纸感派生，经 `html[data-theme]` 切换。
-  - 字体自托管 Instrument Serif（标题西文）与 Inter（正文西文，OFL），中文衬线走系统栈（Noto Serif SC / Songti SC / SimSun）；不依赖 Google Fonts，离线可用。
+  - 观感层为 `style.css` 入口 + `styles/` 拆分（现代中性 token：白 / 冷灰 / `#4176e6` 强调蓝，见 ADR-0009）：三栏布局（280px 侧栏 / `clamp(680px, 64cqw, 920px)` 对话列 / 360px 详情栏），<1280px 详情变抽屉、<900px 侧栏变抽屉；侧栏工作区树、标题 + 模式徽标 + 对话/上下文 Tab、输入区加号/范围/模型 + 统计行均按 dsh 骨架对齐；浅色为验收基准，深色是同一套 token 的石墨黑派生，经 `html[data-theme]` 切换。
+  - 字体优先系统 UI 栈（`-apple-system` / `Segoe UI` / `PingFang SC` / `Microsoft YaHei`，与 dsh 一致），自托管 Inter（OFL）作后备西文，Instrument Serif（OFL）仅用于 Stella 字标 / 空状态；不依赖 Google Fonts，离线可用。
 
-测试：`npm test`（200 项，零网络零 key）。
+测试：`npm test`（313 项，零网络零 key）。
 
-- **server（76）**：faux provider + MemoryStorage 进程内起 app，验证「POST 消息 → SSE 收到用户条目与回答条目」闭环，以及翻页/`?from=` 续订、排队与错误重试、工作目录工具、上下文占用、续跑、压缩、技能扫描与预设白名单/会话快照等契约。
-- **web（110）**：增量 Markdown 冻结块（7）、Markdown 渲染类名契约（13）、转写窗口合并与缺口（10）、节点总线（10）、失败文案与工具摘要（19）、斜杠指令匹配与拦截（15）、流式高亮（12，含真实 shiki）、键盘/输入法判定（4）、主题（5）。
+- **server（131）**：faux provider + MemoryStorage 进程内起 app，验证「POST 消息 → SSE 收到用户条目与回答条目」闭环，以及翻页/`?from=` 续订、排队与错误重试、工作目录工具、服务端目录探测、上下文占用、请求前缀（系统提示词与工具声明）、续跑、压缩、技能扫描与预设白名单/会话快照等契约。
+- **web（182）**：增量 Markdown 冻结块（7）、Markdown 渲染类名契约（13）、转写窗口合并与缺口（10）、节点总线（10）、失败文案与工具摘要（19）、斜杠指令匹配与拦截（21）、流式高亮（12，含真实 shiki）、键盘/输入法判定（4）、主题（5）、思考摘要（12）、登录票据（6）、SSE 解析（8）、会话筛选（14）、工作目录选择器纯逻辑（4）、上下文页展示契约（5）。
+
+E2E：`npm run test:e2e` 用真实浏览器与真实推理模型验证「流式思考正文可见 → 完成后折叠摘要显示文本 → 展开正文可见」；`npm run test:e2e:context` 验证「上下文」页的 Tab 文案、系统提示词与工具参数展开。两个用例都会自动删除测试会话；见 [`web/e2e/README.md`](web/e2e/README.md)。

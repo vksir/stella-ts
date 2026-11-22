@@ -4,12 +4,13 @@
  * - 目录里有 `SKILL.md` 就是技能根，不再往里递归；
  * - 否则递归子目录找 `SKILL.md`（跳过 `.` 开头的目录与 `node_modules`）；
  * - `description` 必需，`name` 缺省取目录名；名字只允许小写字母、数字与连字符；
- * - 重名先到先得（目录按名字排序，跨平台结果一致），后来者记一条警告；
- * - 坏文件只记警告，不阻止启动。
+ * - 技能名必须唯一：多个根按给定顺序扫描，重名先到先得（根内按名字排序，跨平台一致），
+ *   后来者跳过并记一条警告，同时记进 `duplicates`；
+ * - 根目录不存在时静默跳过（内置目录可能没随部署发布）；坏文件只记警告，不阻止启动。
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import type { Skill, SkillDiagnostic, SkillScan } from "./types.js";
+import type { Skill, SkillDiagnostic, SkillDuplicate, SkillScan } from "./types.js";
 
 const SKILL_FILE = "SKILL.md";
 /** Agent Skills 规范的上限。 */
@@ -149,17 +150,25 @@ function loadSkill(filePath: string): { skill: Skill | undefined; diagnostics: r
 	};
 }
 
-/** 扫描一个目录。目录不存在时返回空结果（首次启动还没建目录）。 */
-export function scanSkills(dir: string): SkillScan {
+/** 判断一个错误是不是「路径不存在」：内置目录没随部署发布时不必报警。 */
+function isMissing(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+/** 按顺序扫描多个技能根，合并成一份清单。重名先到先得（第一个根优先）。 */
+export function scanSkillRoots(roots: readonly string[]): SkillScan {
 	const skills: Skill[] = [];
 	const diagnostics: SkillDiagnostic[] = [];
-	const seen = new Set<string>();
+	const duplicates: SkillDuplicate[] = [];
+	/** 已占用名字 → 保留的 `SKILL.md` 路径。 */
+	const seen = new Map<string, string>();
 
 	const walk = (current: string): void => {
 		let entries;
 		try {
 			entries = readdirSync(current, { withFileTypes: true });
 		} catch (error) {
+			if (isMissing(error)) return;
 			const message = error instanceof Error ? error.message : String(error);
 			diagnostics.push({ severity: "warning", message: `无法读取目录：${message}`, path: current });
 			return;
@@ -172,14 +181,16 @@ export function scanSkills(dir: string): SkillScan {
 			const loaded = loadSkill(filePath);
 			diagnostics.push(...loaded.diagnostics);
 			if (loaded.skill !== undefined) {
-				if (seen.has(loaded.skill.name)) {
+				const keptPath = seen.get(loaded.skill.name);
+				if (keptPath !== undefined) {
+					duplicates.push({ name: loaded.skill.name, keptPath, skippedPath: filePath });
 					diagnostics.push({
 						severity: "warning",
-						message: `技能名 "${loaded.skill.name}" 重复，已忽略这一个`,
+						message: `技能名 "${loaded.skill.name}" 与 ${keptPath} 重名，已忽略这一个`,
 						path: filePath,
 					});
 				} else {
-					seen.add(loaded.skill.name);
+					seen.set(loaded.skill.name, filePath);
 					skills.push(loaded.skill);
 				}
 			}
@@ -192,6 +203,11 @@ export function scanSkills(dir: string): SkillScan {
 		}
 	};
 
-	walk(resolve(dir));
-	return { skills, diagnostics };
+	for (const root of roots) walk(resolve(root));
+	return { skills, diagnostics, duplicates };
+}
+
+/** 扫描一个目录（单根的便捷形式）。目录不存在时返回空结果（首次启动还没建目录）。 */
+export function scanSkills(dir: string): SkillScan {
+	return scanSkillRoots([dir]);
 }

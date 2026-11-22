@@ -130,6 +130,20 @@ describe("预设：配置解析与创建会话", () => {
 		);
 	});
 
+	it("扩展白名单没写 stella-workspace 时自动补上（含空数组）", async () => {
+		const app = createApp(stella);
+		// 默认标准预设 extensions: null（全部已安装），文件预设漏写了这一项。
+		const created = await app.request("/api/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({}),
+		});
+		const { id } = (await created.json()) as { id: number };
+		const conversation = await stella.harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
+		const agent = await conversation!.agent(BACKGROUND_CONTEXT);
+		expect(agent.extensions.map((extension) => extension.name)).toContain("stella-workspace");
+	});
+
 	it("未知预设返回 400", async () => {
 		const app = createApp(stella);
 		const response = await app.request("/api/conversations", {

@@ -55,9 +55,12 @@ describe("失败卡片文案", () => {
 });
 
 describe("工具调用摘要", () => {
-	it("bash 取 command 首行", () => {
+	it("bash 多行命令合并成一行（首行往往只剩 `python -c \"`，没有信息量）", () => {
 		expect(summarizeToolCall("bash", { command: "ls -la" })).toBe("ls -la");
-		expect(summarizeToolCall("bash", { command: "pwd\nwhoami" })).toBe("pwd");
+		expect(summarizeToolCall("bash", { command: "pwd\nwhoami" })).toBe("pwd whoami");
+		expect(
+			summarizeToolCall("bash", { command: 'cd /x && python -c "\nimport json\nprint(1)\n' }),
+		).toBe('cd /x && python -c " import json print(1)');
 	});
 
 	it("read 取 path", () => {
@@ -86,6 +89,21 @@ describe("工具调用摘要", () => {
 		expect(summarizeToolCall("codemode", { code: "   \n\n  " })).toBe("（脚本 7 字）");
 	});
 
+	it("长命令不在数据层按固定字数截断（显示长度交给 CSS 按宽度省略）", () => {
+		const long = `cd /app/skills/bilibili && python -c "import json, sys"`;
+		const summary = summarizeToolCall("bash", { command: long });
+		expect(summary).toBe(long);
+		// 多行合并成一行，连续空白折叠
+		expect(summarizeToolCall("bash", { command: "pwd\n   whoami  " })).toBe("pwd whoami");
+		expect(summarizeToolCall("bash", { command: "a    b" })).toBe("a b");
+	});
+
+	it("荒谬超长参数仍有上限，避免把整段内容塞进摘要", () => {
+		const summary = summarizeToolCall("bash", { command: "x".repeat(1000) });
+		expect(summary.length).toBe(401);
+		expect(summary.endsWith("…")).toBe(true);
+	});
+
 	it("subagent 取 task 首行", () => {
 		expect(summarizeToolCall("subagent", { task: "调研 X 方案的可行性\n并给出结论" })).toBe(
 			"调研 X 方案的可行性",
@@ -99,11 +117,9 @@ describe("工具调用摘要", () => {
 		expect(summarizeToolCall("some_tool", { n: 3, flag: true })).toBe('{"n":3,"flag":true}');
 	});
 
-	it("超过 80 字截断加省略号", () => {
+	it("120 字命令不再被数据层截断（旧版在 80 字处切掉，宽屏也只显示一半）", () => {
 		const long = "x".repeat(120);
-		const summary = summarizeToolCall("bash", { command: long });
-		expect(summary.length).toBe(81);
-		expect(summary.endsWith("…")).toBe(true);
+		expect(summarizeToolCall("bash", { command: long })).toBe(long);
 	});
 
 	it("参数缺失或类型不符不抛错", () => {

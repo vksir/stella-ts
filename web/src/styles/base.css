@@ -1,0 +1,331 @@
+/* ============================================================
+   Base · 重置、排版、焦点、滚动条、共享小组件
+   ============================================================ */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: var(--bg);
+	color: var(--ink);
+	font-family: var(--font-sans);
+	font-size: 14px;
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	overflow: hidden;
+	-webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+textarea,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	cursor: pointer;
+	border: 0;
+	padding: 0;
+	background: none;
+}
+
+button:disabled {
+	cursor: default;
+}
+
+textarea {
+	font-family: inherit;
+}
+
+a {
+	color: var(--accent);
+	text-decoration: none;
+	transition: color var(--transition) ease, border-color var(--transition) ease;
+}
+
+::selection {
+	background: color-mix(in srgb, var(--accent) 22%, transparent);
+	color: var(--ink);
+}
+
+:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--accent) 48%, transparent);
+	outline-offset: 2px;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+/* 纸纹属于旧主题，现代基线不再叠加噪点 */
+.grain {
+	display: none;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background: color-mix(in srgb, var(--ink-5) 48%, transparent);
+	border: 3px solid transparent;
+	background-clip: content-box;
+	border-radius: 99px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: color-mix(in srgb, var(--ink-4) 70%, transparent);
+	border: 3px solid transparent;
+	background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+	background: transparent;
+}
+
+/* 图标按钮（顶栏 / 侧栏 / 详情栏共用） */
+.icon-btn {
+	width: 30px;
+	height: 30px;
+	flex: none;
+	display: grid;
+	place-items: center;
+	border-radius: 8px;
+	color: var(--ink-3);
+	transition: background var(--transition) ease, color var(--transition) ease;
+}
+
+.icon-btn:hover:not(:disabled) {
+	background: var(--surface-hover);
+	color: var(--ink);
+}
+
+.icon-btn[aria-expanded="true"] {
+	background: var(--surface-3);
+	color: var(--ink);
+}
+
+.icon-btn.subtle {
+	width: 28px;
+	height: 28px;
+	color: var(--ink-4);
+}
+
+.icon-btn.subtle:hover:not(:disabled) {
+	color: var(--ink);
+}
+
+/* 共享按钮 */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 0.5px solid transparent;
+	border-radius: 10px;
+	background: transparent;
+	color: var(--ink-2);
+	font-size: 13px;
+	font-weight: 500;
+	white-space: nowrap;
+	transition: background var(--transition) ease, border-color var(--transition) ease,
+		color var(--transition) ease, opacity var(--transition) ease;
+}
+
+.btn-md {
+	height: 36px;
+	padding: 0 14px;
+}
+
+.btn-sm {
+	height: 30px;
+	padding: 0 10px;
+	border-radius: 8px;
+	font-size: 12.5px;
+}
+
+.btn-primary {
+	background: var(--ink);
+	border-color: var(--ink);
+	color: var(--bg);
+}
+
+.btn-primary:hover:not(:disabled) {
+	background: var(--ink-2);
+	border-color: var(--ink-2);
+}
+
+.btn-primary:disabled {
+	background: var(--surface-3);
+	border-color: transparent;
+	color: var(--ink-4);
+	opacity: 1;
+}
+
+.btn-ghost {
+	background: var(--surface);
+	border-color: var(--line-strong);
+	color: var(--ink-2);
+}
+
+.btn-ghost:hover:not(:disabled) {
+	background: var(--surface-2);
+}
+
+.btn-ghost:disabled {
+	opacity: 0.45;
+}
+
+.btn-danger {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+	filter: brightness(0.94);
+}
+
+/* 头像与身份色 */
+.avatar {
+	width: 30px;
+	height: 30px;
+	flex: none;
+	display: grid;
+	place-items: center;
+	border-radius: 50%;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	user-select: none;
+}
+
+.tint-sage {
+	background: #e9f5ef;
+	color: #1f7a55;
+}
+
+.tint-blue {
+	background: #e8f0fe;
+	color: #3567d6;
+}
+
+.tint-clay {
+	background: #fdf0e7;
+	color: #b25e2f;
+}
+
+html[data-theme="dark"] .tint-sage {
+	background: #1d342a;
+	color: #7bd0a8;
+}
+
+html[data-theme="dark"] .tint-blue {
+	background: #1e2a44;
+	color: #9dbdff;
+}
+
+html[data-theme="dark"] .tint-clay {
+	background: #33251d;
+	color: #e2a67e;
+}
+
+/* 断点外的共享动画 */
+@keyframes pulseDot {
+	0%,
+	100% {
+		opacity: 1;
+		transform: scale(1);
+	}
+	50% {
+		opacity: 0.45;
+		transform: scale(0.82);
+	}
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes shimmer {
+	0% {
+		background-position: 200% 0;
+	}
+	100% {
+		background-position: -200% 0;
+	}
+}
+
+@keyframes fadeIn {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes modalIn {
+	from {
+		opacity: 0;
+		transform: translateY(8px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@keyframes toastIn {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 8px);
+	}
+	to {
+		opacity: 1;
+		transform: translate(-50%, 0);
+	}
+}
+
+@keyframes slideInRight {
+	from {
+		opacity: 0;
+		transform: translateX(24px);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		scroll-behavior: auto !important;
+		transition-duration: 0.01ms !important;
+	}
+}

@@ -120,7 +120,7 @@ export function SkillsPanel({ presets, initialPreset, onClose }: SkillsPanelProp
 			<div className="modal-dialog skills-dialog" role="dialog" aria-modal="true" aria-labelledby="skills-title">
 				<div className="modal-header">
 					<div>
-						<div className="modal-eyebrow">CAPABILITIES</div>
+						<div className="modal-eyebrow">能力</div>
 						<h3 id="skills-title" className="modal-title">
 							技能
 						</h3>
