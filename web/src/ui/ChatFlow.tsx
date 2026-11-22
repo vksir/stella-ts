@@ -121,7 +121,7 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 				</div>
 			);
 		case "running":
-			return <RunningRow />;
+			return <RunningRow tool={node.tool} />;
 		case "stopped":
 			return <div className="flow-item stopped-line">{node.text}</div>;
 		case "notice":
@@ -388,13 +388,15 @@ function useElapsedSeconds(): number | undefined {
 	return startedAt === undefined ? undefined : Math.max(1, Math.round((now - startedAt) / 1000));
 }
 
-function RunningRow(): ReactNode {
+export function RunningRow({ tool }: { tool?: string }): ReactNode {
 	const elapsed = useElapsedSeconds();
+	// 工具在跑就是工具在跑：这时候说「正在思考」与屏幕上的执行状态自相矛盾。
+	const label = tool === undefined ? "正在思考" : `正在运行 ${tool}`;
 	return (
 		<div className="running">
 			<span className="running-content">
 				<span className="running-text">
-					正在思考
+					{label}
 					{elapsed === undefined ? "…" : `，用时 ${elapsed} 秒…`}
 				</span>
 				<span className="running-bar" aria-hidden="true" />

@@ -127,7 +127,12 @@ export type FlowNode =
 	| { key: string; type: "assistant-error"; message: string }
 	| { key: string; type: "streaming"; text: string; thinking?: string }
 	| { key: string; type: "tool"; card: ToolCard }
-	| { key: string; type: "running" }
+	| {
+			key: string;
+			type: "running";
+			/** 当前正在跑的工具名（有工具在跑时状态行说「正在运行 X」，而不是「正在思考」）。 */
+			tool?: string;
+	  }
 	| { key: string; type: "stopped"; text: string }
 	| { key: string; type: "notice"; label: string; detail?: string }
 	| { key: string; type: "error"; reason: string; detail: string | undefined }
@@ -1123,7 +1128,11 @@ export class AppStore {
 				nodes.push({ key: `t:${slot.callId}`, type: "tool", card: slotCard(slot, partialToolCall(partial, slot.callId)) });
 			}
 		}
-		if (busy) nodes.push({ key: "running", type: "running" });
+		if (busy) {
+			// 工具在跑的时候不能说「正在思考」：状态行按当前动作换文案。
+			const runningTool = (live?.tools ?? []).find((slot) => slot.status === "running")?.name;
+			nodes.push({ key: "running", type: "running", ...(runningTool === undefined ? {} : { tool: runningTool }) });
+		}
 
 		if (failure !== undefined && failure.reason !== "aborted") {
 			const node: FlowNode = { key: "error:tail", type: "error", reason: failure.reason ?? "", detail: failure.detail };
@@ -1618,6 +1627,7 @@ function shallowEqualNode(a: FlowNode, b: FlowNode): boolean {
 		return a.card.name === b.card.name && a.card.summary === b.card.summary && a.card.status === b.card.status && a.card.output === b.card.output && a.card.isError === b.card.isError && a.card.skill === b.card.skill;
 	}
 	if (a.type === "error" && b.type === "error") return a.reason === b.reason && a.detail === b.detail;
+	if (a.type === "running" && b.type === "running") return a.tool === b.tool;
 	if (a.type === "stopped" && b.type === "stopped") return a.text === b.text;
 	if (a.type === "notice" && b.type === "notice") return a.label === b.label && a.detail === b.detail;
 	if (a.type === "gap" && b.type === "gap") return a.after === b.after && a.upTo === b.upTo;

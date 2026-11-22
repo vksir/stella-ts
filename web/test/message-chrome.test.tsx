@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AssistantNode, StreamingNode } from "../src/ui/ChatFlow";
+import { AssistantNode, RunningRow, StreamingNode } from "../src/ui/ChatFlow";
 
 const TODAY = (() => {
 	const d = new Date();
@@ -100,5 +100,20 @@ describe("流式回答", () => {
 	it("只有思考、还没有正文时说「正在思考」", () => {
 		const markup = renderToStaticMarkup(createElement(StreamingNode, { text: "", thinking: "嗯。" }));
 		expect(markup).toContain("正在思考");
+	});
+});
+
+describe("运行状态行", () => {
+	const row = (tool?: string): string =>
+		renderToStaticMarkup(createElement(RunningRow, tool === undefined ? {} : { tool }));
+
+	it("等模型时是「正在思考」", () => {
+		expect(row()).toContain("正在思考");
+	});
+
+	it("工具在跑时说「正在运行 X」，不说正在思考", () => {
+		const markup = row("bash");
+		expect(markup).toContain("正在运行 bash");
+		expect(markup).not.toContain("正在思考");
 	});
 });
