@@ -120,7 +120,7 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 				</div>
 			);
 		case "running":
-			return <RunningRow tool={node.tool} answering={node.answering} />;
+			return <RunningRow />;
 		case "stopped":
 			return <div className="flow-item stopped-line">{node.text}</div>;
 		case "notice":
@@ -381,12 +381,11 @@ function useElapsedSeconds(): number | undefined {
 	return startedAt === undefined ? undefined : Math.max(1, Math.round((now - startedAt) / 1000));
 }
 
-export function RunningRow({ tool, answering }: { tool?: string; answering?: boolean }): ReactNode {
+export function RunningRow(): ReactNode {
 	const elapsed = useElapsedSeconds();
-	// 这个计时是整轮的，不是"当前这次思考"的：文案不能写成"正在思考 N 秒"，
-	// 否则会读成"这一想就想了 48 秒"。
-	const label =
-		tool !== undefined ? `正在运行 ${tool}` : answering === true ? "正在回答" : "少女发呆中";
+	// 整轮一个文案：这个计时是整轮的，写"正在思考 / 正在运行 bash"会读成"这一件事
+	// 已经干了 N 秒"。「少女发呆中」只表达"还在跑"，不指向具体某一步。
+	const label = "少女发呆中";
 	return (
 		<div className="running">
 			<span className="running-content">

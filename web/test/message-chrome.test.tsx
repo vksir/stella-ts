@@ -110,22 +110,11 @@ describe("流式回答", () => {
 });
 
 describe("运行状态行", () => {
-	const row = (tool?: string): string =>
-		renderToStaticMarkup(createElement(RunningRow, tool === undefined ? {} : { tool }));
-
-	it("等模型发呆时说「少女发呆中」——计时是整轮的，不能读成「这一想就想了 N 秒」", () => {
-		expect(row()).toContain("少女发呆中");
-		expect(row()).not.toContain("正在思考");
-	});
-
-	it("正文在出时说「正在回答」", () => {
-		const markup = renderToStaticMarkup(createElement(RunningRow, { answering: true }));
-		expect(markup).toContain("正在回答");
-	});
-
-	it("工具在跑时说「正在运行 X」", () => {
-		const markup = row("bash");
-		expect(markup).toContain("正在运行 bash");
-		expect(markup).not.toContain("少女发呆中");
+	it("只有一种文案：少女发呆中（整轮计时，不指向具体某一步）", () => {
+		const markup = renderToStaticMarkup(createElement(RunningRow, {}));
+		expect(markup).toContain("少女发呆中");
+		expect(markup).not.toContain("正在思考");
+		expect(markup).not.toContain("正在回答");
+		expect(markup).not.toContain("正在运行");
 	});
 });

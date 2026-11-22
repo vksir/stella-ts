@@ -278,6 +278,12 @@
 	transform: rotate(90deg);
 }
 
+/* 展开后正文自己说话：摘要（思考首行 / 命令 / 路径）收起来，不与正文重复。 */
+.thinking[open] .thinking-preview,
+.tool[open] .tool-detail {
+	display: none;
+}
+
 .thinking-body {
 	max-height: 300px;
 	overflow-y: auto;
