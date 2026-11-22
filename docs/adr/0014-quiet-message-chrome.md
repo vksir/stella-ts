@@ -20,7 +20,7 @@
 ## Decision
 
 - **静息消息只有内容**：不显示预设名、角色名与消息头；状态、用时、token 数不常显。
-- **操作行照 dsh**：每条消息底部一条 28px 的 `.msg-actions`（8px 间距、13px 字），常显。骨架与 dsh 的 `MessageIconActions` 对齐——`data-clock="start"` 的用户消息把时间放开头，`data-clock="end"` 的助手消息放末尾。
+- **操作行照 dsh**：消息底部一条 28px 的 `.msg-actions`（8px 间距、13px 字）。骨架与 dsh 的 `MessageIconActions` 对齐——`data-clock="start"` 的用户消息把时间放开头，`data-clock="end"` 的助手消息放末尾。助手侧只在轮次末尾出现，规则见 [ADR-0017](0017-round-rhythm.md)。
 - **复制只有图标**：28px 的图标按钮，16px 图标，`aria-label` 与 tooltip 承担文案；没有「复制」二字，也没有收起 / 展开按钮。
 - **token 是图标 + 用量**：`TokenIcon` + `消耗 10.4K`，13px、`tabular-nums`、跟操作行的次级字色；不再是带底色和 10.5px 等宽字的代码 chip。
 - **时间分级**：当天只给 `HH:mm`，今年更早给 `M月D日 HH:mm`，跨年给 `YYYY年M月D日 HH:mm`（dsh 的 `formatMessageClock` 规则）。
@@ -28,9 +28,9 @@
 - **引用移除**：`QuoteIcon`、`store.quoteToInput`、`draft-set` 事件与 Composer 的草稿注入一并删除，GLOSSARY 的「引用」条目同步去掉。
 - **流式回答只报进展**：`正在回答 · 12 秒` 或 `正在思考 · 3 秒`，不再带预设名与「回答」角色。运行状态行改为 `正在思考，用时 N 秒…`。
 - **折叠头统一 34px**：思考框、工具卡、技能行的 `summary` 都是 34px 高、`0 12px` 内边距、12.5px 字号，视觉上同一种条。
-- **同回合的轨迹块统一 8px**：思考 ↔ 正文、正文 ↔ 工具卡、思考 ↔ 工具卡、工具流水之间全部 8px，卡片之间 6px；紧跟用户消息的第一组留 16px。
-- **收尾回答内部拉开**：每个回合最后一条带正文回答由 store 标记 `finale`（`data-finale`），它内部的「思考 → 正文」用 16px；与前面工具流水之间仍是 8px（收尾回答属于同一组流水，不再单独跳到 24px）。流式 / 运行中的回合不标，避免回答落地时跳动。
-- **流水与消息的分界**：用 `:has()` 判断「上一条以工具卡收尾 / 下一条以思考开头」，只有这两种情况才按流水 8px 相接；其余回答之间用 16px，工具流水与纯正文收尾之间用 28px。
+- **同回合的轨迹块统一 8px**：思考 ↔ 工具卡 ↔ 技能卡一律 8px，卡片之间 6px；紧跟用户消息的第一组留 16px。**正文块例外**：它上下各 24px，见 [ADR-0017](0017-round-rhythm.md)。
+- **收尾回答由 `finale` 标记**：每个回合最后一条带正文回答由 store 标记 `finale`（`data-finale`）；操作行只挂在它下面（`aborted` 例外保留一行用于「已中断」）。流式 / 运行中的回合不标，避免回答落地时跳动。
+- **流水与消息的分界**：用 `:has()` 判断「上一条以工具卡收尾 / 下一条以思考开头」，只有这两种情况才按流水 8px 相接；其余衔接一律 24px（正文块上下的那一档）。
 - **技能行与用户文字留 10px**：`.msg.user` 的 `gap` 从 4px 提到 10px，避免技能行和提问贴成一块。
 - **去掉 DAILY AGENT 标记**：侧栏品牌行只保留字标 `Stella`，欢迎页标题旁不再挂徽标；对应 CSS 一并删除。
 - **顶部「标准模式」保留**：它是会话级预设说明的入口，属于工具栏而不是消息框架。
@@ -48,6 +48,6 @@
 
 - `.msg-id` / `.msg-name` / `.msg-role` / `.msg-time` 这套头部样式与 DOM 全部移除，流式头只剩 `.msg-status.live`。
 - `MessageActions` 只接受 `text / timestamp / tokens / aborted / clock`：用户消息传 `clock="start"`，助手消息 `clock="end"`。
-- 消息底部常驻 28px 操作行，因此消息类 flow-item 的 `margin-top` 取 16px；工具类 flow-item 仍是 8px。
+- 消息底部常驻 28px 操作行，因此消息类 flow-item 的 `margin-top` 取 24px；工具类 flow-item 仍是 8px。
 - `web/test/message-chrome.test.tsx` 钉住新的 DOM 契约：复制无文字、token 为「图标 + 消耗 X」、时间位置与日期分级、`.msg-stopped` 中断标签。
 - 截图 `shots/tmp-*.png` 是本次走查的临时产物，不进入验收基准。

@@ -281,7 +281,10 @@ export function AssistantNode({
 					)}
 					{text.length === 0 && calls.length === 0 && <span className="flow-placeholder">（无文本内容）</span>}
 				</div>
-				<MessageActions text={text} timestamp={timestamp} tokens={tokens} aborted={aborted} clock="end" />
+				{/* 操作行只在轮次末尾出现：复制、token 与时间描述的是「这一轮」，不是每条正文。 */}
+				{(finale === true || aborted === true) && (
+					<MessageActions text={text} timestamp={timestamp} tokens={tokens} aborted={aborted} clock="end" />
+				)}
 			</div>
 		</div>
 	);

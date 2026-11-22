@@ -1,6 +1,6 @@
 # 内置技能目录与 create-skill
 
-> **Status: 已采纳（accepted）**。在 [ADR-0005](0005-skills-as-extension-with-session-snapshot.md) 之上新增一个只读技能根；技能「创建会话时定格」「按预设白名单选择」「一个扩展承载全部技能」三条不变。**内置技能根的路径已迁到仓库根 `skills/`，以 [ADR-0016](0016-builtin-skills-at-repo-root.md) 为准。**
+> **Status: 已采纳（accepted）**。在 [ADR-0005](0005-skills-as-extension-with-session-snapshot.md) 之上新增一个只读技能根；技能「创建会话时定格」「按预设白名单选择」「一个扩展承载全部技能」三条不变。**内置技能根的路径已迁到仓库根 `skills/`，以 [ADR-0018](0018-builtin-skills-at-repo-root.md) 为准。**
 
 技能此前只能放在 `$STELLA_DATA_DIR/skills/`，而 `data/` 整体 gitignore —— 仓库无法随代码发布任何技能。Stella 因此连「怎么给自己加技能」都讲不出来：模型不知道扫描根、frontmatter 字段与命名限制。本 ADR 记录新增一个随代码发布的内置技能根，以及随之而来的重名规则。
 

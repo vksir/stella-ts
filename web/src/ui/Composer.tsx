@@ -448,8 +448,21 @@ export function PresetMode({
 	if (id === null) return null;
 	const preset = presetOf(app, id);
 	const name = preset?.name ?? "标准";
+	// 会话标题旁只是说明「这一轮按哪个预设跑」：预设创建时锁定，点不开也换不了，
+	// 所以不给 chevron、不做弹层——带箭头只会读成一个能点的切换按钮。
+	if (variant === "header") {
+		return (
+			<span
+				className="mode-chip header-mode"
+				title={`${name}：预设在创建会话时锁定；要换预设，请为新会话选择后再新建。`}
+			>
+				<ShieldIcon width={13} height={13} />
+				<span>{modeLabel(name)}</span>
+			</span>
+		);
+	}
 	return (
-		<details className={`mode-disclosure${variant === "header" ? " header-mode" : ""}`} ref={detailsRef}>
+		<details className="mode-disclosure" ref={detailsRef}>
 			<summary
 				id={variant === "hero" ? "preset-chip" : undefined}
 				className={`mode-chip${variant === "hero" ? " hero-mode" : ""}`}

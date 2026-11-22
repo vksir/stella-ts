@@ -41,8 +41,8 @@ describe("已落定的助手消息", () => {
 		expect(markup).not.toContain("标准");
 	});
 
-	it("操作行常显：复制只有图标，token 是图标 + 用量，时间在末尾", () => {
-		const markup = assistant();
+	it("轮次末尾的操作行：复制只有图标，token 是图标 + 用量，时间在末尾", () => {
+		const markup = assistant({ finale: true });
 		expect(markup).toContain('<div class="msg-actions" data-clock="end">');
 		expect(markup).toContain('aria-label="复制消息"');
 		expect(markup).not.toContain("<span>复制</span>");
@@ -59,7 +59,16 @@ describe("已落定的助手消息", () => {
 
 	it("时间跨天时带上日期，跨年时带上年份", () => {
 		const past = new Date(2020, 2, 5, 8, 7).getTime();
-		expect(assistant({ timestamp: past })).toContain('<span class="msg-stamp">2020年3月5日 08:07</span>');
+		expect(assistant({ timestamp: past, finale: true })).toContain(
+			'<span class="msg-stamp">2020年3月5日 08:07</span>',
+		);
+	});
+
+	it("轮次中间的正文不挂操作行（复制 / token / 时间只属于收尾）", () => {
+		const markup = assistant();
+		expect(markup).not.toContain("msg-actions");
+		expect(markup).not.toContain("msg-tokens");
+		expect(markup).not.toContain("msg-stamp");
 	});
 
 	it("中断的回答标明「已中断」", () => {
@@ -67,7 +76,7 @@ describe("已落定的助手消息", () => {
 	});
 
 	it("没有 token / 时间时不留空元信息", () => {
-		const markup = assistant({ timestamp: undefined, tokens: undefined });
+		const markup = assistant({ timestamp: undefined, tokens: undefined, finale: true });
 		expect(markup).not.toContain("msg-tokens");
 		expect(markup).not.toContain("msg-stamp");
 	});

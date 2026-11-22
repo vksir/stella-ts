@@ -70,9 +70,9 @@
 	margin-top: 0;
 }
 
-/* 只有以思考开头的回答才算流水的一部分；否则工具卡之后仍是消息间距。 */
+/* 只有以思考开头的回答才算流水的一部分；否则工具卡之后是正文块，间距拉大。 */
 .flow-item.tool-only + .flow-item.msg.agent:not(:has(> .msg-main > .msg-body > .thinking:first-child)) {
-	margin-top: 28px;
+	margin-top: 24px;
 }
 
 /* 上一条回答以工具卡收尾、下一条以思考开头：同一回合的延续，跟流水走。 */
@@ -81,14 +81,9 @@
 	margin-top: 8px;
 }
 
-/* 消息底部自带常显的操作行（时间 + 复制），消息间距只需再补一点呼吸。 */
+/* 正文块是轮次里的"说话"，与上下都拉开一档（流水块之间只有 8px）。 */
 .flow-item.msg {
-	margin-top: 16px;
-}
-
-/* 收尾回答内部：思考与正文之间拉开一档，读作“过程 → 结论”。 */
-.flow-item.msg.agent[data-finale="true"] .msg-body > .thinking {
-	margin-bottom: 16px;
+	margin-top: 24px;
 }
 
 /* 思考头与工具卡之间只留一条细缝，不再各带 14px 间距。 */
@@ -309,7 +304,7 @@
 	overflow-wrap: anywhere;
 }
 
-/* 助手正文里的第一块思考贴齐消息顶部，后续块与正文 / 工具卡都留 8px。 */
+/* 助手正文里的第一块思考贴齐消息顶部；思考 / 工具 / 技能之间一律 8px。 */
 .msg-body > .thinking {
 	margin-top: 0;
 	margin-bottom: 8px;
@@ -318,6 +313,15 @@
 .msg-body > .tool-stack {
 	margin-top: 8px;
 	margin-bottom: 0;
+}
+
+/* 一旦这条消息里有正文块，正文与上下的流水就要分开读：间距拉到 24px。 */
+.msg-body:has(> .md) > .thinking {
+	margin-bottom: 24px;
+}
+
+.msg-body:has(> .md) > .tool-stack {
+	margin-top: 24px;
 }
 
 /* ---------- 工具卡 ---------- */

@@ -267,10 +267,9 @@ html[data-theme="dark"] .composer:focus-within {
 	line-height: 1.6;
 }
 
-.header-mode .mode-pop {
-	left: 0;
-	transform: none;
-	width: min(260px, calc(100vw - 140px));
+/* 标题旁的模式徽标是静态说明（预设创建时锁定），不再有弹层与指针光标。 */
+.header-mode {
+	cursor: default;
 }
 
 .ws-folder {
