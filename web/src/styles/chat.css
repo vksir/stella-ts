@@ -107,8 +107,8 @@
 	display: flex;
 	flex-direction: column;
 	align-items: flex-end;
-	/* 技能行与用户文字之间留一档，不然两行贴成一块。 */
-	gap: 10px;
+	/* 气泡与操作行之间的间距与助手侧一致（8px）；技能卡已独立成 agent 侧消息。 */
+	gap: 8px;
 	position: relative;
 }
 
@@ -174,7 +174,9 @@
 	font-size: 13px;
 }
 
+/* 用户侧的操作行已是 gap 的一部分，不再叠一次 margin-top。 */
 .msg.user .msg-actions {
+	margin-top: 0;
 	justify-content: flex-end;
 }
 
