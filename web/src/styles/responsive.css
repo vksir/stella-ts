@@ -165,25 +165,33 @@
 		min-height: 52px;
 	}
 
+	/* 底部这一行必须放得下：加号 / 工作区 / 模型 / 发送靠收缩让位，
+	   而不是把「模型 + 发送」换到第二行。 */
 	.composer-bar {
+		flex-wrap: nowrap;
+		gap: 8px;
 		padding: 2px 8px 6px;
 	}
 
 	.composer-left {
-		flex: 0 1 auto;
-		gap: 8px;
+		flex: 1 1 auto;
+		min-width: 0;
+		gap: 6px;
 	}
 
 	.composer-right {
+		flex: 0 1 auto;
+		min-width: 0;
 		margin-left: auto;
+		gap: 6px;
 	}
 
 	.chip {
-		padding: 0 4px 0 8px;
+		padding: 0 4px 0 6px;
 	}
 
 	.ws-label {
-		max-width: 90px;
+		max-width: 64px;
 	}
 
 	.usage-pill-activity {
@@ -191,7 +199,13 @@
 	}
 
 	.model-select {
-		max-width: 140px;
+		/* 模型名先占自己能占的：窄屏只留到模型版本号，宽一点的手机给全名 */
+		max-width: min(140px, 40vw);
+	}
+
+	.send-btn {
+		width: 32px;
+		height: 32px;
 	}
 
 	.bubble {
