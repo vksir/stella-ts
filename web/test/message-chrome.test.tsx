@@ -88,18 +88,24 @@ describe("已落定的助手消息", () => {
 });
 
 describe("流式回答", () => {
-	it("只报进展：不出现预设名、角色名与「已完成」", () => {
-		const markup = renderToStaticMarkup(createElement(StreamingNode, { text: "正在写。" }));
-		expect(markup).toContain('<span class="msg-status live">');
-		expect(markup).toContain("正在回答");
-		expect(markup).not.toContain("标准");
-		expect(markup).not.toContain("已完成");
+	const streaming = (text: string, thinking?: string): string =>
+		renderToStaticMarkup(createElement(StreamingNode, thinking === undefined ? { text } : { text, thinking }));
+
+	it("流式节点自己不带状态行：状态统一在流水末尾，思考框展开也不会跑到上方", () => {
+		const markup = streaming("正在写。", "先想一下。");
+		expect(markup).not.toContain("msg-status");
+		expect(markup).not.toContain("msg-head");
+		expect(markup).toContain('<details class="thinking" open="">');
+		// 这里只放内容，状态在 RunningRow
+		expect(markup).not.toContain("正在回答");
+		expect(markup).not.toContain("正在思考");
 		expect(markup).not.toContain("msg-actions");
 	});
 
-	it("只有思考、还没有正文时说「正在思考」", () => {
-		const markup = renderToStaticMarkup(createElement(StreamingNode, { text: "", thinking: "嗯。" }));
-		expect(markup).toContain("正在思考");
+	it("正文还没出来时不摆占位文案", () => {
+		const markup = streaming("", "嗯。");
+		expect(markup).not.toContain("flow-placeholder");
+		expect(markup).not.toContain("正在组织语言");
 	});
 });
 
@@ -107,13 +113,19 @@ describe("运行状态行", () => {
 	const row = (tool?: string): string =>
 		renderToStaticMarkup(createElement(RunningRow, tool === undefined ? {} : { tool }));
 
-	it("等模型时是「正在思考」", () => {
-		expect(row()).toContain("正在思考");
+	it("等模型发呆时说「少女发呆中」——计时是整轮的，不能读成「这一想就想了 N 秒」", () => {
+		expect(row()).toContain("少女发呆中");
+		expect(row()).not.toContain("正在思考");
 	});
 
-	it("工具在跑时说「正在运行 X」，不说正在思考", () => {
+	it("正文在出时说「正在回答」", () => {
+		const markup = renderToStaticMarkup(createElement(RunningRow, { answering: true }));
+		expect(markup).toContain("正在回答");
+	});
+
+	it("工具在跑时说「正在运行 X」", () => {
 		const markup = row("bash");
 		expect(markup).toContain("正在运行 bash");
-		expect(markup).not.toContain("正在思考");
+		expect(markup).not.toContain("少女发呆中");
 	});
 });

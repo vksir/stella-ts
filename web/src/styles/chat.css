@@ -137,23 +137,6 @@
 	width: 100%;
 }
 
-.msg-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-height: 24px;
-	margin-bottom: 6px;
-}
-
-.msg-status {
-	color: var(--ink-4);
-	white-space: nowrap;
-}
-
-.msg-status.live {
-	color: var(--accent);
-}
-
 .msg-body {
 	color: var(--ink-2);
 	font-size: 14px;
@@ -556,7 +539,8 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	margin-top: 26px;
+	/* 状态行是流水的收尾，贴住上面那块内容；整轮计时在这里读作"这一轮过了多久"。 */
+	margin-top: 8px;
 	color: var(--ink-4);
 	font-size: 13px;
 }

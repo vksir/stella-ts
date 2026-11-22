@@ -40,14 +40,13 @@ const SeatMemo = memo(Seat);
 export function ChatFlow({ columnRef }: { columnRef: React.RefObject<HTMLDivElement> }): ReactNode {
 	const keys = useFlowKeys();
 	const conversationId = useApp().conversationId ?? 0;
-	// 有流式节点时不再画单独的「正在思考」行：流式消息头自己带计时，
-	// 否则会出现「正在回答」和「正在思考」两条并行状态。
-	const hasStreaming = keys.includes("streaming");
+	// 状态行只有一个：流水末尾的 running 节点。流式节点自己不带状态，
+	// 所以这里也不需要在流式期间把它藏起来。
 	return (
 		<div className="column" ref={columnRef}>
-			{keys.map((key) =>
-				hasStreaming && key === "running" ? null : <SeatMemo key={`${conversationId}:${key}`} nodeKey={key} />,
-			)}
+			{keys.map((key) => (
+				<SeatMemo key={`${conversationId}:${key}`} nodeKey={key} />
+			))}
 		</div>
 	);
 }
@@ -121,7 +120,7 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 				</div>
 			);
 		case "running":
-			return <RunningRow tool={node.tool} />;
+			return <RunningRow tool={node.tool} answering={node.answering} />;
 		case "stopped":
 			return <div className="flow-item stopped-line">{node.text}</div>;
 		case "notice":
@@ -296,20 +295,14 @@ export function StreamingNode({ text, thinking }: { text: string; thinking?: str
 	const parser = useRef<IncrementalMarkdown | null>(null);
 	if (parser.current === null) parser.current = new IncrementalMarkdown();
 	const blocks = useMemo(() => parser.current?.append(text) ?? { blocks: [], frozenEnd: 0 }, [text]);
-	const elapsed = useElapsedSeconds();
-	// 只有思考、还没出正文时，状态行说「正在思考」而不是「正在回答」。
-	const statusBase = text.length > 0 ? "正在回答" : "正在思考";
+	// 状态行不在这里：它固定跟在整条流水的末尾（FlowNode 的 running），
+	// 否则思考框一展开，状态就跑到了思考框上方。
 	return (
 		<div className="flow-item msg agent" data-part="response">
 			<div className="msg-main">
-				<div className="msg-head">
-					<span className="msg-status live">
-						{elapsed === undefined ? statusBase : `${statusBase} · ${elapsed} 秒`}
-					</span>
-				</div>
 				<div className="msg-body">
 					<ThinkingBlock thinking={thinking} streaming />
-					{text.length > 0 ? <MarkdownBlocks blocks={blocks.blocks} streaming /> : <span className="flow-placeholder">正在组织语言…</span>}
+					{text.length > 0 && <MarkdownBlocks blocks={blocks.blocks} streaming />}
 				</div>
 			</div>
 		</div>
@@ -388,10 +381,12 @@ function useElapsedSeconds(): number | undefined {
 	return startedAt === undefined ? undefined : Math.max(1, Math.round((now - startedAt) / 1000));
 }
 
-export function RunningRow({ tool }: { tool?: string }): ReactNode {
+export function RunningRow({ tool, answering }: { tool?: string; answering?: boolean }): ReactNode {
 	const elapsed = useElapsedSeconds();
-	// 工具在跑就是工具在跑：这时候说「正在思考」与屏幕上的执行状态自相矛盾。
-	const label = tool === undefined ? "正在思考" : `正在运行 ${tool}`;
+	// 这个计时是整轮的，不是"当前这次思考"的：文案不能写成"正在思考 N 秒"，
+	// 否则会读成"这一想就想了 48 秒"。
+	const label =
+		tool !== undefined ? `正在运行 ${tool}` : answering === true ? "正在回答" : "少女发呆中";
 	return (
 		<div className="running">
 			<span className="running-content">

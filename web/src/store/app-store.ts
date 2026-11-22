@@ -130,8 +130,10 @@ export type FlowNode =
 	| {
 			key: string;
 			type: "running";
-			/** 当前正在跑的工具名（有工具在跑时状态行说「正在运行 X」，而不是「正在思考」）。 */
+			/** 当前正在跑的工具名（有工具在跑时状态行说「正在运行 X」，而不是「少女发呆中」）。 */
 			tool?: string;
+			/** 正文正在流式输出：状态行说「正在回答」。 */
+			answering?: boolean;
 	  }
 	| { key: string; type: "stopped"; text: string }
 	| { key: string; type: "notice"; label: string; detail?: string }
@@ -964,6 +966,16 @@ export class AppStore {
 			// 首次出现流式内容时，结构化派生可能已经跑过（那时 partial 还是空的），
 			// keys 里没有 streaming 座位 —— 必须补上，否则节点更新了却没人渲染。
 			this.ensureStreamingSeat();
+			// 第一块内容（第一个思考片段 / 第一行正文）立刻落地，不等下一帧：
+			// 思考框和工具输出要「到就有」。之后同一帧内的增量再合并。
+			// 页面在后台时 rAF 不触发，同样直接落地，否则切回来才看到内容。
+			const current = this.nodes.get("streaming");
+			const hidden = typeof document !== "undefined" && document.visibilityState !== "visible";
+			if (current === null || current.type !== "streaming" || hidden) {
+				this.framePending = false;
+				this.nodes.set("streaming", streamingNode(streaming.text, streaming.thinking));
+				return;
+			}
 			if (!this.framePending) {
 				this.framePending = true;
 				requestAnimationFrame(() => {
@@ -1129,9 +1141,15 @@ export class AppStore {
 			}
 		}
 		if (busy) {
-			// 工具在跑的时候不能说「正在思考」：状态行按当前动作换文案。
+			// 状态行按当前动作说话：工具在跑说工具，正文在出说回答，其余才是等模型。
 			const runningTool = (live?.tools ?? []).find((slot) => slot.status === "running")?.name;
-			nodes.push({ key: "running", type: "running", ...(runningTool === undefined ? {} : { tool: runningTool }) });
+			const answering = streaming !== undefined && streaming.text.length > 0;
+			nodes.push({
+				key: "running",
+				type: "running",
+				...(runningTool === undefined ? {} : { tool: runningTool }),
+				...(answering ? { answering: true } : {}),
+			});
 		}
 
 		if (failure !== undefined && failure.reason !== "aborted") {
@@ -1627,7 +1645,7 @@ function shallowEqualNode(a: FlowNode, b: FlowNode): boolean {
 		return a.card.name === b.card.name && a.card.summary === b.card.summary && a.card.status === b.card.status && a.card.output === b.card.output && a.card.isError === b.card.isError && a.card.skill === b.card.skill;
 	}
 	if (a.type === "error" && b.type === "error") return a.reason === b.reason && a.detail === b.detail;
-	if (a.type === "running" && b.type === "running") return a.tool === b.tool;
+	if (a.type === "running" && b.type === "running") return a.tool === b.tool && a.answering === b.answering;
 	if (a.type === "stopped" && b.type === "stopped") return a.text === b.text;
 	if (a.type === "notice" && b.type === "notice") return a.label === b.label && a.detail === b.detail;
 	if (a.type === "gap" && b.type === "gap") return a.after === b.after && a.upTo === b.upTo;
