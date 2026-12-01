@@ -72,9 +72,17 @@ function Block({
 				<View style={styles.list}>
 					{(node.children ?? []).map((item, index) => {
 						const marker = ordered ? `${counter + index}.` : "•";
+						// GFM 待办项：勾选框替掉圆点，正文仍走同一列（与 Web 端一致）。
+						const task = item.checked === true || item.checked === false;
 						return (
 							<View key={index} style={styles.listItem}>
-								<Text style={styles.listMarker}>{marker}</Text>
+								{task ? (
+									<View style={styles.taskBox}>
+										{item.checked === true ? <Text style={styles.taskCheck}>✓</Text> : null}
+									</View>
+								) : (
+									<Text style={styles.listMarker}>{marker}</Text>
+								)}
 								<View style={styles.listBody}>
 									{(item.children ?? []).map((child, childIndex) => (
 										<Block
@@ -251,6 +259,22 @@ function makeStyles(theme: Theme) {
 			fontSize: theme.size.base,
 			lineHeight: theme.leading(theme.size.base, 1.65),
 			minWidth: 15,
+		},
+		// 勾选框与 marker 同宽，正文列对齐；框顶与首行文字视觉居中。
+		taskBox: {
+			width: 15,
+			height: 15,
+			borderWidth: StyleSheet.hairlineWidth * 2,
+			borderColor: p.lineStrong,
+			borderRadius: 3,
+			alignItems: "center",
+			justifyContent: "center",
+			marginTop: Math.max(2, Math.round((theme.leading(theme.size.base, 1.65) - 15) / 2)),
+		},
+		taskCheck: {
+			color: p.ink3,
+			fontSize: 10,
+			lineHeight: 12,
 		},
 		listBody: { flex: 1, gap: 4 },
 		link: { color: p.accent, textDecorationLine: "underline" },

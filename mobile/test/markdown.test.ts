@@ -40,3 +40,18 @@ describe("Markdown 解析", () => {
 		expect(() => parseMarkdown("```ts\nconst a")).not.toThrow();
 	});
 });
+
+describe("GFM 待办项", () => {
+	it("保留勾选状态（渲染层用它画勾选框）", () => {
+		const nodes = parseMarkdown("- [x] done\n- [ ] todo");
+		const items = nodes[0]?.children ?? [];
+		expect(items[0]?.checked).toBe(true);
+		expect(items[1]?.checked).toBe(false);
+	});
+
+	it("普通列表项不带勾选状态", () => {
+		const nodes = parseMarkdown("- a\n- b");
+		const items = nodes[0]?.children ?? [];
+		expect(items[0]?.checked ?? null).toBeNull();
+	});
+});
