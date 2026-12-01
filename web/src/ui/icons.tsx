@@ -195,6 +195,16 @@ export const StarOutlineIcon = ({ width = 14, height = 14 }: { width?: number; h
 	</Svg>
 );
 
+/** 分支（fork）：把当前轮次末尾复制成一段新会话。图形照 git branch：两条结点线。 */
+export const BranchIcon = ({ width = 16, height = 16 }: { width?: number; height?: number }): ReactNode => (
+	<svg viewBox="0 0 16 16" width={width} height={height} fill="none" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+		<circle cx="4" cy="12" r="2" stroke="currentColor" />
+		<circle cx="12" cy="4" r="2" stroke="currentColor" />
+		<path d="M4 10V7a3 3 0 0 1 3-3h3" stroke="currentColor" />
+		<path d="M12 6a6 6 0 0 1-6 6" stroke="currentColor" />
+	</svg>
+);
+
 export const StarFilledIcon = ({ width = 14, height = 14 }: { width?: number; height?: number }): ReactNode => (
 	<svg viewBox="0 0 24 24" width={width} height={height} fill="currentColor" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
 		<path d="M12 3.6l2.5 5.1 5.6 0.8-4 4 0.9 5.6-5-2.6-5 2.6 0.9-5.6-4-4 5.6-0.8z" />
@@ -282,6 +292,36 @@ export const ActivityIcon = ({ width = 13, height = 13 }: { width?: number; heig
 	<Svg width={width} height={height} strokeWidth="1.6">
 		<path d="M3 12h3l2.2-5 3.3 10L14 9l2 3h5" />
 	</Svg>
+);
+
+/** 实时速率：速度表（弧 + 指针）。 */
+export const SpeedIcon = ({ width = 13, height = 13 }: { width?: number; height?: number }): ReactNode => (
+	<Svg width={width} height={height} strokeWidth="1.6">
+		<path d="M3.34 19a10 10 0 1 1 17.32 0" />
+		<path d="M12 14l4-4" />
+	</Svg>
+);
+
+/**
+ * 会话状态「运行中」：细环上一段亮弧，整体匀速转动（与 dsh 的 ongoing spinner 同款）。
+ * 颜色由外层 `.si-status` 的 currentColor 决定；动画在 shell.css，尊重 reduced-motion。
+ */
+export const SessionWorkingIcon = (): ReactNode => (
+	<svg viewBox="0 0 24 24" width={12} height={12} fill="none" className="si-spinner" aria-hidden="true">
+		<g className="si-spinner-rotate">
+			<circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="2.2" opacity="0.22" />
+			<circle
+				className="si-spinner-arc"
+				cx="12"
+				cy="12"
+				r="9.5"
+				stroke="currentColor"
+				strokeWidth="2.6"
+				strokeLinecap="round"
+				strokeDasharray="22 150"
+			/>
+		</g>
+	</svg>
 );
 
 /** token 用量：dsh 的数据库图标（16 网格 1px），表示「消耗的数据量」。 */

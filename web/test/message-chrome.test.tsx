@@ -85,6 +85,20 @@ describe("已落定的助手消息", () => {
 		expect(assistant({ finale: true })).toContain('data-finale="true"');
 		expect(assistant()).not.toContain("data-finale");
 	});
+
+	it("轮次末尾提供分支入口：复制之后、token 之前", () => {
+		const markup = assistant({ finale: true, entryId: 42 });
+		expect(markup).toContain('aria-label="从这一轮分支出新会话"');
+		expect(markup).toContain('title="从这一轮分支出新会话"');
+		// 复制 → 分支 → token：分支贴着复制放，不挤在时间旁边。
+		expect(markup).toMatch(/aria-label="复制消息".*aria-label="从这一轮分支出新会话".*msg-tokens/);
+	});
+
+	it("中间回答与中断回答不提供分支入口", () => {
+		// finale 才是一整轮的末尾；被中断的轮次不完整。
+		expect(assistant({ entryId: 42 })).not.toContain("从这一轮分支出新会话");
+		expect(assistant({ aborted: true, entryId: 42 })).not.toContain("从这一轮分支出新会话");
+	});
 });
 
 describe("流式回答", () => {

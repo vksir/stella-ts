@@ -32,3 +32,13 @@ export function useMedia(query: string): boolean {
 	}, [query]);
 	return matches;
 }
+
+/**
+ * 当前是否触屏软键盘设备（手机 / 平板）。
+ *
+ * 只看主指针能力（`pointer: coarse`），不看窗口宽度：桌面上把窗口拉窄仍是鼠标，
+ * 键盘手感不该跟着变。可拆卸键盘 / 触屏笔电的主指针仍是 fine，也不受影响。
+ */
+export function useSoftKeyboard(): boolean {
+	return useMedia("(pointer: coarse)");
+}

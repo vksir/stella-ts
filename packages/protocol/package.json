@@ -1,0 +1,21 @@
+{
+  "name": "@stella/protocol",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Stella 服务端契约的共享类型与纯函数（Web / 移动端）",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

@@ -183,7 +183,8 @@
 		flex: 0 1 auto;
 		min-width: 0;
 		margin-left: auto;
-		gap: 6px;
+		/* 模型 / 停止 / 发送三个按钮靠得开一点：触屏上手往哪伸都不容易蹭到旁边 */
+		gap: 10px;
 	}
 
 	.chip {
@@ -198,8 +199,20 @@
 		display: none;
 	}
 
-	.model-select {
-		/* 模型名先占自己能占的：窄屏只留到模型版本号，宽一点的手机给全名 */
+	/* 手机上两段读数放不进一行：速率出来以后只留速率（首字仍在 tooltip 与 data-first-token 里），
+	   还没出速率时仍显示首字，不会变成只剩一个图标的空格。 */
+	.usage-pill-live.has-rate .usage-live-first {
+		display: none;
+	}
+
+	/* 缓存命中让位给实时速率：手机上保留累计用量就够，详情仍在 tooltip 里。 */
+	.usage-cache {
+		display: none;
+	}
+
+	.model-wrap {
+		/* 模型名先占自己能占的：窄屏只留到模型版本号，宽一点的手机给全名。
+		   上限放在 wrap 上，里面的按钮只能在这个格子里省略，不会溢到停止按钮（见 composer.css）。 */
 		max-width: min(140px, 40vw);
 	}
 

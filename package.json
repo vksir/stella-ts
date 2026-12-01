@@ -5,6 +5,8 @@
 	"description": "Stella：万用日常型 Web Agent",
 	"type": "module",
 	"workspaces": [
+		"packages/*",
+		"mobile",
 		"server",
 		"web"
 	],
@@ -12,15 +14,25 @@
 		"dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
 		"dev:server": "npm run dev --workspace @stella/server",
 		"dev:web": "npm run dev --workspace @stella/web",
+		"dev:mobile": "npm run start --workspace @stella/mobile",
+		"dev:android": "node mobile/scripts/dev-android.mjs",
 		"build": "npm run build --workspaces --if-present",
 		"start": "npm run start --workspace @stella/server",
-		"test": "npm run test --workspace @stella/server && npm run test --workspace @stella/web",
+		"test": "npm run test --workspace @stella/protocol && npm run test --workspace @stella/server && npm run test --workspace @stella/web && npm run test --workspace @stella/mobile",
 		"typecheck": "npm run typecheck --workspaces --if-present",
 		"test:server": "npm run test --workspace @stella/server",
 		"test:web": "npm run test --workspace @stella/web",
+		"test:mobile": "npm run test --workspace @stella/mobile",
+		"build:apk": "npm run build:apk --workspace @stella/mobile",
+		"typecheck:protocol": "npm run typecheck --workspace @stella/protocol",
 		"token:gen": "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64url'))\"",
 		"test:e2e": "node web/e2e/thinking.e2e.mjs",
-		"test:e2e:context": "node web/e2e/context.e2e.mjs"
+		"test:e2e:context": "node web/e2e/context.e2e.mjs",
+		"test:e2e:fork": "node web/e2e/fork.e2e.mjs",
+		"test:e2e:mobile": "node web/e2e/mobile.e2e.mjs",
+		"test:e2e:rate": "node web/e2e/rate.e2e.mjs",
+		"test:e2e:status": "node web/e2e/session-status.e2e.mjs",
+		"test:e2e:switch": "node web/e2e/session-switch.e2e.mjs"
 	},
 	"devDependencies": {
 		"concurrently": "^9.1.0"

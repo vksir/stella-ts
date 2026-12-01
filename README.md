@@ -8,8 +8,10 @@ Stella 是一个万用日常型 Web Agent：通过浏览器页面对话，能读
 
 ```
 skills/   内置技能（随代码发布、只读；用户技能在 data/skills/）
+packages/protocol/  跨端契约：服务端数据形状、纯转换函数、SSE 帧解码器（Web 与移动端共用）
 server/   服务端（Node 24、TS ESM、Hono + @hono/node-server、pi-durable Harness）
 web/      前端（React 18 + Vite 6；渲染内核参考 dsh：每 key 订阅 + 增量 Markdown；外观按 dsh 骨架的现代三栏工作台）
+mobile/   Android 客户端（Expo SDK 58 + React Native；信息架构是 Web 的「缩小版工作台」）
 data/     运行时数据（SQLite 数据库、默认工作区 data/workspace、技能目录 data/skills，已 gitignore）
 ```
 
@@ -53,11 +55,76 @@ cp .env.example .env   # 然后编辑 .env
 | 命令 | 作用 |
 |---|---|
 | `npm run dev` | 并行启动 server（tsx watch）与 web（Vite），`/api` 代理到 server |
+| `npm run dev:mobile` | 启动 Expo 开发服务器（需要先在手机上装 development build） |
+| `npm run dev:android` | 一条命令：模拟器 + faux 服务端 + Metro + adb reverse + 装 debug 包（见「手机端」） |
 | `npm run build` | 构建 server（tsc）与 web（vite build） |
 | `npm start` | 运行构建产物（同时伺服 web/dist） |
-| `npm test` | 跑全部测试（零网络零 key）；`test:server` / `test:web` 可单跑 |
+| `npm test` | 跑全部测试（零网络零 key）；`test:server` / `test:web` / `test:mobile` 可单跑 |
 | `npm run test:e2e` | 真实浏览器 E2E（需要运行中的 web + 推理模型 + login key）；见 `web/e2e/README.md` |
-| `npm run typecheck` | 两个 workspace 的 tsc strict 检查 |
+| `npm run test:e2e:protocol --workspace @stella/mobile` | 移动端协议层 E2E：自起 faux 服务端，跑登录 / SSE / 提交 / 重连 / 删除 |
+| `npm run build:apk --workspace @stella/mobile` | 构建 Android debug APK（需 `ANDROID_HOME` 与 `JAVA_HOME`） |
+| `npm run typecheck` | 全部 workspace 的 tsc strict 检查 |
+
+## 手机端（Android）
+
+`mobile/` 是一个 Expo（React Native）应用。信息架构是 Web 的「缩小版工作台」：顶栏三个视图 tab
+（对话 / 上下文 / 账本），会话列表与详情栏在手机上各自是抽屉。账本页目前是结构占位——
+采集与服务端账本 API 尚未接入，见 [`docs/adr/0021-mobile-app-react-native-expo.md`](docs/adr/0021-mobile-app-react-native-expo.md)。
+
+首次构建需要 JDK 17+、Android SDK（platform-tools 与任一 platform；AGP 9 会按需自动拉 build-tools 37 / platform 37）与 **NDK 27.1**（React Native 新架构的 prefab 依赖需要它）。Windows 上请把路径写成盘符风格（`C:/...`）；MSYS 风格（`/c/...`）会被 JDK 当成相对路径，AGP 直接报“文件名、目录名或卷标语法不正确”。
+
+`sdkmanager` 不支持自定义下载源，国内直连 `dl.google.com` 实测约 200 KB/s（NDK 要下一个小时）。
+SDK 包可以手动从镜像（如腾讯云 `mirrors.cloud.tencent.com/AndroidSDK/`）下载 zip，解压到
+`$ANDROID_HOME/ndk/<版本>/` 即可，`source.properties` 存在就算装好。
+
+```bash
+# 跑 App 只需要 SDK 的工具在 PATH 里（ANDROID_HOME 可设可不设，脚本会从 adb 反推 SDK 根）
+export PATH="$PATH:<sdk>/platform-tools:<sdk>/emulator"
+npm run dev:android
+
+# 构建 APK 额外需要 JAVA_HOME（Gradle 不会从 PATH 猜 JDK）
+export JAVA_HOME="C:/path/to/jdk-21"
+npm run build:apk --workspace @stella/mobile
+```
+
+想永久生效（Windows）就在「系统环境变量」里给 `Path` 加两个目录、再建 `JAVA_HOME`；
+不必动 `ANDROID_HOME`。（`ANDROID_HOME` 真正的用途是给 Gradle/AGP 定位 platform、build-tools、NDK，
+以及给 `emulator` 定位 system-image；两者都能被脚本自动探测到。）
+
+`dev:android` 的参数：`--headless`（模拟器无窗口）、`--device`（用已连接的手机，不启模拟器）、
+`--reinstall`（原生依赖变了，强制重装）、`--clear`（Metro 清缓存）、`--release`（装 release 包）、
+`--faux`（零 key 的内置示例回答）。
+
+**默认复用仓库根 `.env`**：provider key、`STELLA_DEFAULT_MODEL`、`STELLA_TOKEN` 都从那里读，
+和你跑 web 版用的是同一套配置，不需要为手机再配一份。服务端的 stdout/stderr 会带 `[server]` 前缀
+透传到终端（provider 报错只在这里出现）。想跳过登录和真实 provider，加 `--faux` 即可。
+
+它会把登录地址与密钥打在终端末尾；Ctrl+C 只停它自己的服务端与 Metro，模拟器留着下次复用。
+
+debug 包不内嵌 JS（运行时连 Metro），适合开发；要一个能直接安装、离线也能启动的包，
+构建 release：
+
+```bash
+STELLA_APK_VARIANT=assembleRelease npm run build:apk --workspace @stella/mobile
+# 产物：mobile/android/app/build/outputs/apk/release/app-release.apk
+```
+
+release 包内嵌 Hermes 字节码（`assets/index.android.bundle`），默认用 RN 模板的 debug keystore 签名，
+只能自签侧载；正式分发需要自己的 keystore 并在 `signingConfigs.release` 里配置。release 不允许明文 HTTP，
+服务端必须是上文的 HTTPS 反向代理。
+
+首次打开要填两项：**服务端地址**（反向代理的 HTTPS 地址，如 `https://stella.example.com`）与
+**登录密钥**（服务端 `.env` 的 `STELLA_TOKEN`）。手机只存登录票据（`expo-secure-store` 加密存储），
+不存密钥本身；票据 30 天过期，轮换密钥后需重新登录。
+
+与 Web 的差异：
+
+- SSE 用 XHR 增量读取（RN 的 `fetch` 不提供可读流），帧解析与 Web 共用 `@stella/protocol`；
+- 进入后台断开长连接并停止轮询，回前台带 `?from=` 重连，只补增量；
+- 没有 expo-router / 深链；`mobile/android/` 是 `expo prebuild` 产物，不入库。
+
+协议层 E2E 不依赖模拟器：`npm run test:e2e:protocol --workspace @stella/mobile` 会自起一个 faux
+服务端，验证登录、SSE 首帧、提交与流式回答、断线重连、停止与删除。
 
 ## 访问控制（登录密钥）
 
@@ -262,13 +329,22 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
   会复用当前或其它同预设的未归档空白，连点只会回到同一个草稿。复用前由服务端按当前
   预设与技能目录重定格能力/技能快照（老空壳因此能拿到后来新增的 bilibili 等技能）；
   首条消息发出后标题生成，下次列表刷新才出现。显式「新建工作区」（带 cwd）不复用默认工作区的空白。
+- **分支**：每个已完成轮次的收尾操作行（复制按钮旁）都有「从这一轮分支出新会话」。服务端把
+  该轮末尾复制成一个新会话（`POST /api/conversations/:id/fork`，body `{ at: <收尾回答条目 ID> }`）：
+  新会话继承到该轮为止的全部条目、模型/工作目录与技能快照，标题为父标题加序号
+  （`标题(1)`、`标题(2)`…）；之后两个会话各自独立继续，父会话不受影响。
+- **会话状态**：侧栏每行前面的三档图标——运行中（蓝色转环，服务端任务图说了算，
+  跨会话、刷新都准）、未读（绿色实心点，页面看到「运行 → 结束」且结束时会话不是当前打开的）、
+  已读（留白，不画图标，打开会话即清）。运行状态来自 `GET /api/runs`（pi-durable 任务图的
+  内存快照，不扫存储），客户端按 1.5s / 10s / 30s 自适应轮询（提交与切回前台立刻补一拍）；
+  未读存浏览器本地，刷新不丢。归档行不显示状态，窄栏只有运行中 / 未读的小角标（ADR-0020）。
 
 ## 架构一览
 
 - **服务端权威**：客户端只 POST 当前这条新消息，不带历史；会话、消息历史与所选模型都在服务端（pi-durable Conversation 的转写条目）。
 - **SSE 下行 + POST 上行**（无 WebSocket）：`GET /api/conversations/:id/events` 先推 watch 的初始 view，之后每次 commit 推送新 view。view 的 `entries` 只是窗口：客户端用 `web/src/store/transcript.ts`（与 pi-durable `ConversationTranscript` 同构）累加整段转写，断线重连带 `?from=` 只补错过的新条目，超过窗口上限的部分显式标缺口并用 `/entries?after=&upTo=` 补齐；向前翻页用 `hasMore`，不按条目 ID 推算。
-- **交互**：运行中发送默认排队（composer 上方的队列条，逐项插话/编辑/删除），Ctrl/Cmd+Enter 用另一种投递方式；失败后的「续跑」走 `{ continue: true }`，不重复用户消息；`/compact` 是手动压缩指令。
-- **指令**：输入框里以 `/` 开头的单行输入由客户端本地执行，不进消息流。敲下 `/`（尚未输入到参数）时 composer 上方弹出可选指令表，↑↓ 选、Enter/Tab 补全、Esc 关闭、点选也行；当前有 `/compact`（压缩）、`/new`（新建会话）、`/skill:<名字>`（每个可用技能一条）与运行中才出现的 `/stop`（停止）。未登记的名字（`/usr/bin`）仍当普通消息发给模型。
+- **交互**：Enter 发送、Shift+Enter 换行；触屏设备（`pointer: coarse`）上 Enter 只换行，发送只走按钮。运行中发送默认排队（composer 上方的队列条，逐项插话/编辑/删除），Ctrl/Cmd+Enter 用另一种投递方式（触屏外接键盘同样可用）；失败后的「续跑」走 `{ continue: true }`，不重复用户消息；`/compact` 是手动压缩指令。
+- **指令**：输入框里以 `/` 开头的单行输入由客户端本地执行，不进消息流。敲下 `/`（尚未输入到参数）时 composer 上方弹出可选指令表，↑↓ 选、Enter/Tab 补全、Esc 关闭、点选也行（触屏上 Enter 只换行，补全走点选）；当前有 `/compact`（压缩）、`/new`（新建会话）、`/skill:<名字>`（每个可用技能一条）与运行中才出现的 `/stop`（停止）。未登记的名字（`/usr/bin`）仍当普通消息发给模型。
 - **预设**：创建会话时从侧栏选择（配置文件可新增），能力解析进 `pi.agent` 后显示为 composer 的只读 chip。
 - **上下文/花费**：composer 的上下文环与右侧详情栏都显示占用（优先 provider usage，缺失时启发式估算），点开看系统/工具/消息分解与累计 token/成本。
 - **工具**：`read`/`write`/`edit`/`bash`（read 带图片处理器）、`codemode`（QuickJS 沙箱，脚本调用工具）、`subagent`（前台子代理，子会话拥有独立上下文）；经 `NodeExecutionEnv` 在会话工作目录直接执行（服务端执行、无沙箱，见 ADR）。`StellaGuard` 只拦毁灭性命令，能力边界由预设负责。新会话工作目录缺省为默认工作区 `data/workspace`。
@@ -288,4 +364,4 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
 - **server（131）**：faux provider + MemoryStorage 进程内起 app，验证「POST 消息 → SSE 收到用户条目与回答条目」闭环，以及翻页/`?from=` 续订、排队与错误重试、工作目录工具、服务端目录探测、上下文占用、请求前缀（系统提示词与工具声明）、续跑、压缩、技能扫描与预设白名单/会话快照等契约。
 - **web（182）**：增量 Markdown 冻结块（7）、Markdown 渲染类名契约（13）、转写窗口合并与缺口（10）、节点总线（10）、失败文案与工具摘要（19）、斜杠指令匹配与拦截（21）、流式高亮（12，含真实 shiki）、键盘/输入法判定（4）、主题（5）、思考摘要（12）、登录票据（6）、SSE 解析（8）、会话筛选（14）、工作目录选择器纯逻辑（4）、上下文页展示契约（5）。
 
-E2E：`npm run test:e2e` 用真实浏览器与真实推理模型验证「流式思考正文可见 → 完成后折叠摘要显示文本 → 展开正文可见」；`npm run test:e2e:context` 验证「上下文」页的 Tab 文案、系统提示词与工具参数展开。两个用例都会自动删除测试会话；见 [`web/e2e/README.md`](web/e2e/README.md)。
+E2E：`npm run test:e2e` 用真实浏览器与真实推理模型验证「流式思考正文可见 → 完成后折叠摘要显示文本 → 展开正文可见」；`npm run test:e2e:context` 验证「上下文」页的 Tab 文案、系统提示词与工具参数展开；`npm run test:e2e:fork` 验证轮次末尾的分支入口（只继承到该轮为止、标题递增、两个会话互不污染）；`npm run test:e2e:status` 验证侧栏会话状态（运行中转环 → 未读 → 刷新仍在 → 打开变已读）。用例都会自动删除测试会话；见 [`web/e2e/README.md`](web/e2e/README.md)。

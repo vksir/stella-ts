@@ -17,6 +17,7 @@ import {
 	sessionTitle,
 	type ArchiveFilter,
 } from "../store/session-filter";
+import { sessionState } from "../store/session-status";
 import { cycleTheme, loadThemePref } from "../theme";
 import {
 	ArchiveIcon,
@@ -31,6 +32,7 @@ import {
 	PanelCollapseIcon,
 	PanelIcon,
 	SearchIcon,
+	SessionWorkingIcon,
 	SkillIcon,
 	StarIcon,
 	SunIcon,
@@ -83,9 +85,9 @@ function initialCollapsed(): boolean {
 
 /** 归档筛选的三档文案（与 dsh 的 view options 对齐）。 */
 const ARCHIVE_FILTER_LABEL: Record<ArchiveFilter, string> = {
-	hide: "隐藏已归档",
-	show: "显示已归档",
-	only: "仅看已归档",
+	hide: "只看未归档",
+	show: "显示全部",
+	only: "只看已归档",
 };
 
 /** 侧栏筛选菜单：归档显示范围（只改本地显示偏好，不动会话数据）。 */
@@ -172,8 +174,8 @@ function SessionFilter({ total }: { total: number }): ReactNode {
 						}
 					}}
 				>
-					<div className="filter-menu-label">归档会话</div>
-					{(["hide", "show", "only"] as const).map((option) => {
+					<div className="filter-menu-label">筛选会话</div>
+					{(["hide", "only", "show"] as const).map((option) => {
 						const selected = app.archiveFilter === option;
 						return (
 							<button
@@ -235,6 +237,13 @@ const Sidebar = memo(function Sidebar({
 	const current = app.conversations.find((conversation) => conversation.id === app.conversationId);
 	const currentBlank = current !== undefined && isBlank(current);
 	const needle = query.trim();
+	/** 正在跑的会话：服务端轮询 + 当前会话的本地 busy（轮询慢半拍时不丢图标）。 */
+	const running = useMemo(() => {
+		const ids = new Set(app.runningSessions);
+		if (app.busy && app.conversationId !== undefined) ids.add(app.conversationId);
+		return ids;
+	}, [app.runningSessions, app.busy, app.conversationId]);
+	const unread = useMemo(() => new Set(app.unreadSessions), [app.unreadSessions]);
 	const themeTitle =
 		themePref === "light" ? "主题：浅色" : themePref === "dark" ? "主题：深色" : "主题：跟随系统";
 
@@ -282,6 +291,9 @@ const Sidebar = memo(function Sidebar({
 
 	const cwd = app.workspace?.cwd ?? "";
 	const cwdName = displayBaseName(cwd);
+	// 首屏还没落定、或当前会话的设置还在路上：先写一行空白（\u00A0 撑住行高，页脚不抖）。
+	// 先写「本地工作区」再换成真名字就是闪烁——那只是个猜测，不是当下的事实。
+	const cwdLabel = cwdName.length > 0 ? cwdName : app.booted && !app.settingsPending ? "本地工作区" : "\u00A0";
 	const connText = app.connected ? "已连接" : app.conversationId === undefined ? "未连接" : "重连中…";
 
 	/** 新建会话；抽屉宽度下建完就收起，直接看到新会话。 */
@@ -505,17 +517,22 @@ const Sidebar = memo(function Sidebar({
 									const title = sessionTitle(conversation);
 									const active = conversation.id === app.conversationId;
 									const archived = conversation.archived === true;
-									const live = active && app.busy && !archived;
+									const status = archived
+										? undefined
+										: sessionState(conversation.id, running, unread, app.conversationId);
+									const statusLabel =
+										status === "working" ? "运行中" : status === "unread" ? "未读" : "";
 									return (
 										<li
 											key={conversation.id}
+											data-session-id={conversation.id}
 											className={`session-item${active ? " active" : ""}${archived ? " archived" : ""}`}
 										>
 											<button
 												type="button"
 												className="session-main"
-												aria-label={`${title} · ${name}${archived ? " · 已归档" : ""}`}
-												title={`${title} · ${name} · ${relativeTime(timeOf(conversation))}${archived ? " · 已归档" : ""}`}
+												aria-label={`${title} · ${name}${archived ? " · 已归档" : statusLabel ? ` · ${statusLabel}` : ""}`}
+												title={`${title} · ${name} · ${relativeTime(timeOf(conversation))}${archived ? " · 已归档" : statusLabel ? ` · ${statusLabel}` : ""}`}
 												onClick={() => {
 													if (archived) {
 														store.showToast("已归档会话不可打开，请先取消归档。");
@@ -525,11 +542,17 @@ const Sidebar = memo(function Sidebar({
 													if (!state.desktop) state.set(true, true);
 												}}
 											>
+												<span className="si-status" data-state={status ?? "archived"} aria-hidden="true">
+													{status === "working" ? (
+														<SessionWorkingIcon />
+													) : status === "unread" ? (
+														<span className="si-status-dot" />
+													) : null}
+												</span>
 												<span className="si-rail-char" aria-hidden="true">
 													{initialOf(conversation.title)}
 												</span>
 												<span className="si-title">{title}</span>
-												{live && <span className="si-live" title="运行中" />}
 												{archived ? (
 													<span className="si-archived">已归档</span>
 												) : (
@@ -583,7 +606,7 @@ const Sidebar = memo(function Sidebar({
 								{cwdName.length > 0 ? initialOf(cwdName) : <FolderIcon />}
 							</span>
 							<span className="workspace-meta">
-								<strong>{cwdName.length > 0 ? cwdName : "本地工作区"}</strong>
+								<strong>{cwdLabel}</strong>
 								<small>
 									<span className={`conn-dot${app.connected ? " on" : ""}`} />
 									{connText}
@@ -652,7 +675,13 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 	const followingRef = useRef(true);
 	const [view, setView] = useState<"chat" | "context">("chat");
 
-	const heroMode = app.heroEmpty || app.blank;
+	/**
+	 * 首屏：会话列表还没拉到，也就还没决定要打开哪个会话。
+	 * 这时什么都不画（与 auth 门禁的留白一致）——先把欢迎页或「新会话」标题闪出来，
+	 * 紧接着又换成目标会话，比多等一帧难受得多。
+	 */
+	const booting = !app.booted && app.conversationId === undefined;
+	const heroMode = !booting && (app.heroEmpty || app.blank);
 
 	// 切换会话回到对话 Tab
 	useEffect(() => {
@@ -728,7 +757,7 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 					>
 						<MenuIcon />
 					</button>
-					{!heroMode && (
+					{!heroMode && !booting && (
 						<div className="topbar-title">
 							<h1 id="chat-title" className="session-title" title={title}>
 								{title}
@@ -752,7 +781,7 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 						)}
 					</div>
 				</div>
-				{!heroMode && (
+				{!heroMode && !booting && (
 					<div className="header-tabs" role="tablist" aria-label="会话视图">
 						<button
 							type="button"
@@ -777,7 +806,7 @@ function ConversationView({ sidebar, details }: { sidebar: SidebarState; details
 			</header>
 
 			<div id="scroll-body" className="chat-scroll" ref={scrollerRef}>
-				{heroMode ? (
+				{booting ? null : heroMode ? (
 					<div id="hero" className="hero">
 						<Welcome blank={app.blank} onNew={newConversation} />
 					</div>

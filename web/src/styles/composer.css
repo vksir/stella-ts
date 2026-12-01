@@ -299,12 +299,18 @@ html[data-theme="dark"] .composer:focus-within {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
+	/* 名字再长也只在自己这一格里省略：不让按钮溢出到停止/发送按钮上。 */
 	min-width: 0;
+	max-width: 240px;
 }
 
 .model-select {
 	height: 28px;
-	max-width: 240px;
+	/* 宽度跟着 .model-wrap 收缩（min-width: 0 才允许缩到内容宽度以下），
+	   省略号由 .model-label 负责；上界统一放在 wrap 上。 */
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: 100%;
 	padding: 0 20px 0 8px;
 	border: 0;
 	border-radius: 8px;
@@ -427,6 +433,8 @@ html[data-theme="dark"] .composer:focus-within {
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	/* 窄屏多出实时速率这一格时宁可换行，也不横向溢出。 */
+	flex-wrap: wrap;
 	gap: 2px;
 }
 
@@ -456,6 +464,7 @@ html[data-theme="dark"] .composer:focus-within {
 	transition: background var(--transition) ease, color var(--transition) ease;
 }
 
+/* 速率格与其它用量格同色：文字沿用 .usage-pill 的 ink-4，图标不再单独提亮。 */
 .usage-trigger:hover {
 	background: var(--surface-hover);
 	color: var(--ink-3);
@@ -466,7 +475,7 @@ html[data-theme="dark"] .composer:focus-within {
 }
 
 .usage-sep {
-	color: var(--ink-5);
+	color: inherit;
 }
 
 .usage-percent {

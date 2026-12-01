@@ -29,6 +29,7 @@ import {
 	extractText,
 	extractThinking,
 	fetchJson,
+	fetchRunningConversations,
 	isToolResult,
 	modelKey,
 	partialToolCall,
@@ -39,6 +40,7 @@ import {
 	resultText,
 } from "../api";
 import { failureCardText, noticeForEntry, skillFromToolCall, stoppedText, summarizeToolCall } from "./labels";
+import { isHeroEmpty } from "./hero-empty";
 import { type CommandSpec, parseCommand } from "./commands";
 import {
 	ARCHIVE_FILTER_KEY,
@@ -50,6 +52,13 @@ import {
 	reusableBlank,
 	sessionTitle,
 } from "./session-filter";
+import {
+	loadUnreadSessions,
+	nextUnreadSessions,
+	pruneUnreadSessions,
+	sameSessionIds,
+	saveUnreadSessions,
+} from "./session-status";
 import {
 	authHeaders,
 	clearCredential,
@@ -63,6 +72,7 @@ import { SseHttpError, type SseFrame, streamSse } from "../sse";
 import { newRequestId } from "../platform";
 import { NodeBus, Source } from "./node-bus";
 import { Transcript } from "./transcript";
+import { LiveRateMeter, type LiveRate } from "./live-rate";
 
 export { failureCardText, stoppedText };
 
@@ -112,6 +122,8 @@ export type FlowNode =
 	| {
 			key: string;
 			type: "assistant";
+			/** 该回答的条目 ID：分支（fork）以此为锚点，服务端再归一到轮次末尾。 */
+			entryId: number;
 			text: string;
 			calls: ToolCard[];
 			reveal: boolean;
@@ -146,7 +158,15 @@ export interface AppSnapshot {
 	conversations: readonly ConversationSummary[];
 	conversationId: number | undefined;
 	connected: boolean;
+	/** 当前会话的工作区与模型设置（cwd / model / preset）。 */
 	workspace: WorkspaceSettings | undefined;
+	/**
+	 * 设置是否还在加载（刚切到另一个会话）。
+	 * 期间界面上继续用上一份设置渲染（不然侧栏会跳成「本地工作区」、回复框会变成
+	 * 「工作目录」/「加载中…」），但不允许拿它做选择——「换工作目录」的起点必须是
+	 * 当前会话自己的目录。
+	 */
+	settingsPending: boolean;
 	presets: PresetsResponse["presets"];
 	defaultPreset: string;
 	preset: string | null;
@@ -155,14 +175,27 @@ export interface AppSnapshot {
 	modelCatalog: ModelCatalog | undefined;
 	favorites: readonly string[];
 	busy: boolean;
-	/** hero 空态：有会话但无内容（composer 居中）。 */
+	/**
+	 * hero 空态：有会话但无内容（composer 居中）。
+	 * 首帧到达前不算空：切换会话时转写一定是空的，但目标会话可能有大段历史，
+	 * 提前进空态会先闪一帧欢迎页再换成目标会话。
+	 */
 	heroEmpty: boolean;
 	/** 空白态：没有任何会话。 */
 	blank: boolean;
+	/**
+	 * 首屏的会话决策是否已落定（列表拉到 + 已决定打开哪个会话，或确认一个都不开）。
+	 * 没落定之前界面留白：这时还不知道该不该画欢迎页。
+	 */
+	booted: boolean;
 	toast: string | null;
 	confirm: ConfirmRequest | null;
 	/** 侧栏归档显示范围（浏览器本地偏好）：隐藏 / 显示 / 仅看已归档。 */
 	archiveFilter: ArchiveFilter;
+	/** 服务端有活动任务的会话 id（侧栏「运行中」图标；当前会话的 busy 由 UI 本地并集）。 */
+	runningSessions: readonly number[];
+	/** 跑完但还没打开过的会话 id（浏览器本地偏好，侧栏未读图标）。 */
+	unreadSessions: readonly number[];
 	/** 准入状态：checking → gated / ready（ADR-0004）。 */
 	auth: AuthState;
 	/** 服务端是否启用登录（faux 且未配 STELLA_TOKEN 时为 false）。 */
@@ -323,6 +356,7 @@ export class AppStore {
 		conversationId: undefined,
 		connected: false,
 		workspace: undefined,
+		settingsPending: false,
 		presets: [],
 		defaultPreset: "standard",
 		preset: null,
@@ -333,9 +367,12 @@ export class AppStore {
 		busy: false,
 		heroEmpty: false,
 		blank: true,
+		booted: false,
 		toast: null,
 		confirm: null,
 		archiveFilter: loadArchiveFilter(),
+		runningSessions: [],
+		unreadSessions: loadUnreadSessions(),
 		auth: "checking",
 		authRequired: false,
 	});
@@ -359,12 +396,26 @@ export class AppStore {
 	private presetsLoadedAt = 0;
 	/** 进行中的新建会话：同 preset + cwd 合并，连点新会话不会发出多个创建请求。 */
 	private creating: { key: string; promise: Promise<void> } | undefined;
+	/**
+	 * 每个会话最近一次的设置快照：切回去时先拿它渲染，侧栏/回复框的名字一点都不闪。
+	 * 真正的权威值仍以 `loadSettings` 的响应为准（其它标签页改了目录也能纠正）。
+	 */
+	private readonly settingsCache = new Map<number, WorkspaceSettings>();
+	/** 最近一次拿到的用量文档：切换会话的窗口里继续显示，页脚整行不消失。 */
+	private lastUsage: UsageDoc | undefined;
 	private contextKey = "";
 	private contextTimer: number | undefined;
 	/** 最近一次收到 SSE 事件（view / ping）的时间；用于心跳超时后主动重连。 */
 	private lastEventAt = 0;
 	/** 心跳守护定时器。 */
 	private watchdog: number | undefined;
+	/** 运行状态轮询的下一拍（undefined 表示未排定）。 */
+	private runPollTimer: number | undefined;
+	/** 是否有轮询在途；在途时的 kick 记在 runPollSoon，等本轮结束立即补一拍。 */
+	private runPolling = false;
+	private runPollSoon = false;
+	/** 可见性监听只装一次（登录 / 退出可多次进出）。 */
+	private runPollBound = false;
 	private toastTimer: number | undefined;
 	/** 待处理的聚焦请求：Composer 可能在本次 emit 之后才挂载（新建会话 / 空白态）。 */
 	private pendingFocus = false;
@@ -374,6 +425,8 @@ export class AppStore {
 	private structureSignature = "";
 	/** 本次运行开始时间（busy false→true 时打点），用于流式行的「正在回答 · N 秒」。 */
 	private runStartedAt: number | undefined;
+	/** 页脚实时速率：只有当前这次生成在流时才有读数（见 live-rate.ts）。 */
+	private readonly liveRate = new LiveRateMeter();
 	private listeners = new Map<string, Set<() => void>>();
 
 	constructor() {
@@ -396,6 +449,15 @@ export class AppStore {
 	 */
 	getRunStartedAt(): number | undefined {
 		return this.app.get().busy ? this.runStartedAt : undefined;
+	}
+
+	/**
+	 * 页脚速率读数：正在生成时是实时值（首字耗时 + 最近窗口的输出速率），
+	 * 生成结束后保留最近一次读数（`settled`），直到下一条回答或切会话。
+	 * `now` 由组件每半秒推进，满一个窗口没有新 partial 时实时速率归零。
+	 */
+	getLiveRate(now: number = Date.now()): LiveRate | undefined {
+		return this.liveRate.read(now);
 	}
 
 	/** 订阅 view.docs 的版本（每次 view 到达加一）。 */
@@ -480,29 +542,50 @@ export class AppStore {
 		this.patchApp({ auth: "ready" });
 		await this.loadSession();
 	}
-
 	/** 准入通过后拉取会话数据（登录成功与首次启动共用）。 */
 	private async loadSession(): Promise<void> {
 		void this.loadModelCatalog().catch((error) => this.showError(error));
 		void this.loadPresets().catch((error) => this.showError(error));
-		await this.refreshList();
-		const conversations = this.app.get().conversations;
-		// 优先回到上次打开的会话（文件夹/多标签场景下这才符合直觉）；它已被删除、归档或
-		// 不存在时回落最近可打开的会话，避免每次刷新都跳到同一个固定会话。
-		// 所有会话都已归档时不自动新建：交由空白页的「新会话」按钮，保留归档数据。
+		// 「上次打开的会话」的设置与列表并行拉：首屏切过去时侧栏/回复框已经有名字，
+		// 不会先闪一帧「本地工作区」/「加载中…」。
 		const remembered = loadLastConversation();
-		const target =
-			conversations.find((conversation) => conversation.id === remembered && !isArchived(conversation))?.id ??
-			firstOpenable(conversations)?.id;
-		if (target !== undefined) {
-			const summary = conversations.find((conversation) => conversation.id === target);
-			// 空白会话可能创建于新技能加入之前：打开前让服务端按当前目录重定格快照。
-			if (summary !== undefined && isBlank(summary)) await this.refreshBlankConversation(summary.id);
-			this.switchTo(target);
-		} else if (conversations.length === 0) {
-			await this.createConversation();
-		} else {
-			this.clearCurrentConversation();
+		const prefetched = remembered === undefined ? undefined : this.prefetchSettings(remembered);
+		try {
+			await this.refreshList();
+			// 列表落地后再开始轮询：applyRunning 用会话列表裁剪未读，先有列表才不会误删。
+			this.startRunPolling();
+			const conversations = this.app.get().conversations;
+			// 优先回到上次打开的会话（文件夹/多标签场景下这才符合直觉）；它已被删除、归档或
+			// 不存在时回落最近可打开的会话，避免每次刷新都跳到同一个固定会话。
+			// 所有会话都已归档时不自动新建：交由空白页的「新会话」按钮，保留归档数据。
+			const target =
+				conversations.find((conversation) => conversation.id === remembered && !isArchived(conversation))?.id ??
+				firstOpenable(conversations)?.id;
+			if (target !== undefined) {
+				const summary = conversations.find((conversation) => conversation.id === target);
+				// 空白会话可能创建于新技能加入之前：打开前让服务端按当前目录重定格快照。
+				if (summary !== undefined && isBlank(summary)) await this.refreshBlankConversation(summary.id);
+				await prefetched;
+				// 回落的不是记住的那个会话（被删/归档了）时补拉一次。
+				if (!this.settingsCache.has(target)) await this.prefetchSettings(target);
+				this.switchTo(target);
+			} else if (conversations.length === 0) {
+				await this.createConversation();
+			} else {
+				this.clearCurrentConversation();
+			}
+		} finally {
+			// 决策落定（含拉列表失败）：界面才允许画欢迎页 / 「新会话」标题。
+			if (!this.app.get().booted) this.patchApp({ booted: true });
+		}
+	}
+
+	/** 只把设置放进缓存，不改界面（首屏在切换之前预热用，失败交给 switchTo 的加载再试）。 */
+	private async prefetchSettings(id: number): Promise<void> {
+		try {
+			this.settingsCache.set(id, await fetchJson<WorkspaceSettings>(`/api/conversations/${id}/settings`));
+		} catch {
+			/* 取不到就算了：切换后还会再拉一次 */
 		}
 	}
 
@@ -533,14 +616,19 @@ export class AppStore {
 
 	/** 断开实时通道并丢弃服务端数据；纯前端状态（草稿等）不动。 */
 	private resetSession(): void {
+		this.stopRunPolling();
 		this.source?.close();
 		this.source = undefined;
 		window.clearInterval(this.watchdog);
 		this.watchdog = undefined;
 		this.view = null;
 		this.transcript.reset();
+		this.liveRate.reset();
 		this.clearFlow();
 		this.lastEventAt = 0;
+		this.lastUsage = undefined;
+		this.settingsCache.clear();
+		this.runStats = { rounds: 0, steps: 0 };
 		this.patchApp({
 			conversations: [],
 			conversationId: undefined,
@@ -551,13 +639,115 @@ export class AppStore {
 			busy: false,
 			heroEmpty: false,
 			blank: true,
+			booted: false,
+			settingsPending: false,
 			confirm: null,
+			runningSessions: [],
 		});
 	}
 
 	async refreshList(): Promise<void> {
 		const list = await fetchJson<ConversationList>("/api/conversations");
 		this.patchApp({ conversations: list.conversations });
+		// 删除/归档会让旧未读标记失去落点；列表是权威，顺手裁一次。
+		const unread = pruneUnreadSessions(this.app.get().unreadSessions, list.conversations);
+		if (!sameSessionIds(unread, this.app.get().unreadSessions)) {
+			saveUnreadSessions(unread);
+			this.patchApp({ unreadSessions: unread });
+		}
+	}
+
+	// —— 会话状态（侧栏图标）——
+
+	/**
+	 * 启动运行状态轮询：有活在跑时 1.5s 一拍（尽快看到完成 → 未读），空闲 10s，
+	 * 后台标签 30s。浏览器可见时立刻补一拍，避免切回来后状态停在旧值。
+	 */
+	private startRunPolling(): void {
+		if (!this.runPollBound) {
+			this.runPollBound = true;
+			document.addEventListener("visibilitychange", () => {
+				if (document.visibilityState !== "visible" || this.runPollTimer === undefined) return;
+				window.clearTimeout(this.runPollTimer);
+				this.runPollTimer = undefined;
+				void this.pollRuns();
+			});
+		}
+		if (this.runPolling) return;
+		this.kickRunPolling();
+	}
+
+	/** 立刻补一拍（出现新运行、或刚切回前台）；在途轮询不叠加，等它结束后再拍。 */
+	private kickRunPolling(): void {
+		if (this.runPolling) {
+			this.runPollSoon = true;
+			return;
+		}
+		window.clearTimeout(this.runPollTimer);
+		this.runPollTimer = undefined;
+		void this.pollRuns();
+	}
+
+	private stopRunPolling(): void {
+		window.clearTimeout(this.runPollTimer);
+		this.runPollTimer = undefined;
+		this.runPollSoon = false;
+	}
+
+	private async pollRuns(): Promise<void> {
+		this.runPollTimer = undefined;
+		if (this.runPolling) {
+			this.runPollSoon = true;
+			return;
+		}
+		this.runPolling = true;
+		this.runPollSoon = false;
+		try {
+			if (this.app.get().auth !== "ready") return;
+			let running: readonly number[] | undefined;
+			try {
+				running = (await fetchRunningConversations()).running;
+			} catch {
+				// 断线/拒登：保留上一份快照，下一拍再试；连接状态由当前会话的 SSE 心跳显示。
+			}
+			if (this.app.get().auth !== "ready") return; // 请求期间退出登录
+			if (running !== undefined) this.applyRunning(running);
+			const hidden = document.visibilityState !== "visible";
+			const active = this.app.get().busy || this.app.get().runningSessions.length > 0;
+			// kick 过（新运行开始）：不等 1.5s，立刻再问一次，避免短运行被两次长间隔跨过。
+			const delay = this.runPollSoon ? 0 : hidden ? 30_000 : active ? 1_500 : 10_000;
+			this.runPollSoon = false;
+			this.runPollTimer = window.setTimeout(() => void this.pollRuns(), delay);
+		} finally {
+			this.runPolling = false;
+		}
+	}
+
+	/** 用服务端运行集更新快照：运行→结束且不是当前会话的，记一笔未读。 */
+	private applyRunning(ids: readonly number[]): void {
+		const previous = new Set(this.app.get().runningSessions);
+		const next = new Set(ids);
+		const currentId = this.app.get().conversationId;
+		const unread = nextUnreadSessions(previous, next, this.app.get().unreadSessions, currentId);
+		const running = [...next].sort((left, right) => left - right);
+		const changed =
+			!sameSessionIds(running, this.app.get().runningSessions) ||
+			!sameSessionIds(unread, this.app.get().unreadSessions);
+		if (changed) {
+			saveUnreadSessions(unread);
+			this.patchApp({ runningSessions: running, unreadSessions: unread });
+		}
+		// 别的会话跑完了：服务端在完成时写过 updatedAt/标题，刷一次列表让时间和排序跟上。
+		if ([...previous].some((id) => !next.has(id))) void this.refreshList().catch(() => undefined);
+	}
+
+	/** 打开会话即已读（dsh 同构：主视图就是阅读动作）。 */
+	private markSessionRead(id: number): void {
+		const unread = this.app.get().unreadSessions;
+		if (!unread.includes(id)) return;
+		const next = unread.filter((item) => item !== id);
+		saveUnreadSessions(next);
+		this.patchApp({ unreadSessions: next });
 	}
 
 	async loadPresets(): Promise<void> {
@@ -686,17 +876,23 @@ export class AppStore {
 		this.pendingStreaming = undefined;
 		this.structureSignature = "";
 		this.runStartedAt = undefined;
+		this.liveRate.reset();
 		this.clearFlow();
+		// 先拿上次看过的设置占位：视图不闪，等新会话的设置到了再换。
+		// context / 用量文档同理（见 getUsageDoc / getRunStats）：整块页脚不能先没再回来。
+		const cached = this.settingsCache.get(id);
 		this.patchApp({
 			conversationId: id,
-			context: null,
-			preset: null,
-			workspace: undefined,
+			preset: cached?.preset ?? this.app.get().preset,
+			workspace: cached ?? this.app.get().workspace,
+			// 缓存命中时就是准确的设置，直接解锁；没有缓存才等一拍（期间文字沿用上一份）。
+			settingsPending: cached === undefined,
 		});
 		this.connect(id);
 		this.publish();
 		this.emit("scroll-instant");
 		rememberLastConversation(id);
+		this.markSessionRead(id);
 		void this.loadSettings(id).catch((error) => this.showError(error));
 	}
 
@@ -709,13 +905,22 @@ export class AppStore {
 	}
 
 	async loadSettings(id: number): Promise<void> {
-		const settings = await fetchJson<WorkspaceSettings>(`/api/conversations/${id}/settings`);
-		if (this.app.get().conversationId !== id) return; // 切换会话后的迟到响应
-		this.patchApp({ workspace: settings, preset: settings.preset ?? null });
+		try {
+			const settings = await fetchJson<WorkspaceSettings>(`/api/conversations/${id}/settings`);
+			this.settingsCache.set(id, settings);
+			if (this.app.get().conversationId !== id) return; // 切换会话后的迟到响应
+			this.patchApp({ workspace: settings, preset: settings.preset ?? null });
+		} finally {
+			// 不管成功还是失败，都要解锁「换工作目录」（失败时退回到上一份设置）。
+			if (this.app.get().conversationId === id && this.app.get().settingsPending) {
+				this.patchApp({ settingsPending: false });
+			}
+		}
 	}
 
 	async deleteConversation(id: number): Promise<void> {
 		await fetchJson(`/api/conversations/${id}`, { method: "DELETE" });
+		this.settingsCache.delete(id);
 		await this.refreshList();
 		if (this.app.get().conversationId === id) await this.leaveCurrentConversation();
 	}
@@ -758,6 +963,29 @@ export class AppStore {
 	}
 
 	/**
+	 * 从某个已完成轮次的末尾分支出一段新会话（GLOSSARY「分支」）。
+	 * 服务端复制到该轮末尾并返回新会话 id；切过去后输入框立即可用，可以接着聊另一条路。
+	 * 失败时只提示，不动当前会话。
+	 */
+	async forkAt(entryId: number): Promise<boolean> {
+		const source = this.app.get().conversationId;
+		if (source === undefined) return false;
+		try {
+			const created = await postJson<{ id: number; title: string | null }>(`/api/conversations/${source}/fork`, {
+				at: entryId,
+			});
+			// 列表刷新失败不应阻止切到已经建好的分支会话（侧栏过一拍会自己对齐）。
+			await this.refreshList().catch(() => undefined);
+			this.switchTo(created.id);
+			this.requestInputFocus();
+			return true;
+		} catch (error) {
+			this.showError(error);
+			return false;
+		}
+	}
+
+	/**
 	 * 当前会话不可再用（被删除或归档）：切到最近可打开的会话；没有就回到空白态。
 	 * 已经落定 conversationId 再 publish，空白态按钮与禁用态才能派生正确。
 	 */
@@ -785,6 +1013,7 @@ export class AppStore {
 		this.pendingStreaming = undefined;
 		this.structureSignature = "";
 		this.runStartedAt = undefined;
+		this.liveRate.reset();
 		this.clearFlow();
 		this.patchApp({
 			conversationId: undefined,
@@ -792,6 +1021,7 @@ export class AppStore {
 			context: null,
 			preset: null,
 			workspace: undefined,
+			settingsPending: false,
 		});
 		this.publish();
 	}
@@ -824,6 +1054,10 @@ export class AppStore {
 			if (view.conversation.id !== this.app.get().conversationId) return;
 			this.lastEventAt = Date.now();
 			this.view = view;
+			// 记下用量：切换会话的窗口里继续拿它渲染页脚（见 getUsageDoc）。
+			if (view.docs["pi.usage"] !== undefined) this.lastUsage = view.docs["pi.usage"];
+			// 先喂实时速率：紧接着的发布可能让页脚重渲，读数要已经是这一帧的。
+			this.liveRate.observe(view.docs["pi.live"], Date.now());
 			this.docVersion.set(this.docVersion.get() + 1);
 			this.transcript.merge(view);
 			this.setConnected(true);
@@ -886,6 +1120,7 @@ export class AppStore {
 			this.docVersion.set(this.docVersion.get() + 1);
 			this.transcript.reset();
 			this.structureSignature = "";
+			this.liveRate.reset();
 			this.clearFlow();
 			this.connect(id);
 		}, 10_000);
@@ -927,8 +1162,18 @@ export class AppStore {
 			this.runStartedAt = undefined;
 		}
 
-		const heroEmpty =
-			state.conversationId !== undefined && !busy && entries.length === 0 && inbox.length === 0 && failure === undefined;
+		// 首帧还没到（刚切换会话）：转写是空的，但这只说明「还没加载」，不代表会话没有内容。
+		// 规则见 hero-empty.ts：目标本身是已知的空白会话时不必等首帧。
+		const summary = state.conversations.find((conversation) => conversation.id === state.conversationId);
+		const heroEmpty = isHeroEmpty({
+			conversationId: state.conversationId,
+			frameArrived: this.view !== null,
+			knownBlank: summary !== undefined && isBlank(summary),
+			busy,
+			entries: entries.length,
+			queued: inbox.length,
+			failed: failure !== undefined,
+		});
 		// 运行结束：服务端刚把 meta.updatedAt 推到完成时刻，刷新列表让侧栏分组/相对时间跟上。
 		if (state.busy && !busy) void this.refreshList().catch(() => undefined);
 
@@ -940,6 +1185,8 @@ export class AppStore {
 		) {
 			this.patchApp(appPatch);
 		}
+		// 新运行开始：立刻补一拍运行状态，短运行也能被记上（结束后才可能落未读）。
+		if (busy && !state.busy) this.kickRunPolling();
 
 		// 流式 partial：正文与思考一起合帧——结构未变时只 rAF 更新 streaming 节点，
 		// 两者都为空时不建节点（只留运行状态行）。
@@ -1067,6 +1314,7 @@ export class AppStore {
 					pushEntryNode(entry, {
 						key: `e:${entry.id}`,
 						type: "assistant",
+						entryId: entry.id,
 						text: extractText(message),
 						calls,
 						reveal: false,
@@ -1263,6 +1511,8 @@ export class AppStore {
 			return false;
 		}
 		this.emit("scroll-instant");
+		// 提交已受理：立刻查一次运行状态。SSE 的 busy 可能晚到，用户也可能马上切走。
+		this.kickRunPolling();
 		void this.refreshList().catch(() => undefined); // 首条消息更新了会话标题
 		return true;
 	}
@@ -1284,6 +1534,7 @@ export class AppStore {
 			return;
 		}
 		this.emit("scroll-instant");
+		this.kickRunPolling();
 		void this.refreshList().catch(() => undefined);
 	}
 
@@ -1292,6 +1543,7 @@ export class AppStore {
 		if (id === undefined) return;
 		const result = await postOk(`/api/conversations/${id}/messages`, { continue: true });
 		if (!result.ok) this.showToast(result.error);
+		else this.kickRunPolling();
 	}
 
 	/** 本地指令：只处理已登记的名字（表见 store/commands.ts）。 */
@@ -1356,13 +1608,19 @@ export class AppStore {
 			.map((item) => ({ id: item.id, mode: item.mode, text: inboxText(item) }));
 	}
 
-	/** 用量文档（引用稳定：同一 view 的 docs 对象不变）。 */
+	/**
+	 * 用量文档（引用稳定：同一 view 的 docs 对象不变）。
+	 * 切换会话的首帧到达前沿用上一次的：页脚那一行不能先消失再回来。
+	 */
 	getUsageDoc(): UsageDoc | undefined {
-		return this.view?.docs["pi.usage"];
+		return this.view?.docs["pi.usage"] ?? this.lastUsage;
 	}
 
 	/** 轮次数与回答步数（引用稳定：值不变则返回同一快照，供 useSyncExternalStore 使用）。 */
 	getRunStats(): { rounds: number; steps: number } {
+		// 首帧还没到（刚切换会话）：转写已被清空，但页脚那格不能因此先消失再出现
+		// （与 getUsageDoc 同一口径）。
+		if (this.view === null) return this.runStats;
 		const entries = this.transcript.items.flatMap((item) => (item.kind === "entry" ? [item.entry] : []));
 		const rounds = entries.filter((entry) => entry.kind === "pi.user" || entry.kind === SKILL_ENTRY_KIND).length;
 		const steps = entries.filter((entry) => entry.kind === "pi.assistant").length;
@@ -1488,7 +1746,11 @@ export class AppStore {
 		try {
 			const result = await putJson<{ model: ModelRefPayload | null }>(`/api/conversations/${id}/model`, { provider, modelId });
 			const workspace = this.app.get().workspace;
-			if (workspace !== undefined) this.patchApp({ workspace: { ...workspace, model: result.model } });
+			if (workspace !== undefined) {
+				const next = { ...workspace, model: result.model };
+				this.patchApp({ workspace: next });
+				if (this.app.get().conversationId === id) this.settingsCache.set(id, next);
+			}
 			if (result.model !== null) {
 				this.showToast(`模型已切换：${this.displayNameOf(result.model)}，对下一条消息生效。`);
 			}
@@ -1521,6 +1783,7 @@ export class AppStore {
 		try {
 			const settings = await putJson<WorkspaceSettings>(`/api/conversations/${id}/settings`, { cwd });
 			this.patchApp({ workspace: settings });
+			this.settingsCache.set(id, settings);
 			this.showToast(`工作目录已更新：${settings.cwd}`);
 			return { ok: true, settings };
 		} catch (error) {
@@ -1534,6 +1797,7 @@ export class AppStore {
 		try {
 			const settings = await putJson<WorkspaceSettings>(`/api/conversations/${id}/settings`, { cwd: null });
 			this.patchApp({ workspace: settings });
+			this.settingsCache.set(id, settings);
 			this.showToast(`已恢复默认工作区：${settings.cwd}`);
 			return { ok: true, settings };
 		} catch (error) {
@@ -1616,6 +1880,7 @@ function shallowEqualNode(a: FlowNode, b: FlowNode): boolean {
 	if (a.type === "user" && b.type === "user") return a.text === b.text && a.reveal === b.reveal && a.timestamp === b.timestamp;
 	if (a.type === "skill" && b.type === "skill") return a.name === b.name && a.body === b.body;
 	if (a.type === "assistant" && b.type === "assistant") {
+		if (a.entryId !== b.entryId) return false;
 		if (a.timestamp !== b.timestamp || a.tokens !== b.tokens) return false;
 		if (a.aborted !== b.aborted) return false;
 		if (a.finale !== b.finale) return false;

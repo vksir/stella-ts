@@ -5,14 +5,25 @@
  * - 空白页在工作区行显示「工作区 + 标准模式」，与 dsh 同构；会话页模式在标题旁。
  * - 队列条：运行中排队项（插话/编辑/删除）+ busyEnter 切换。
  * - 用量固定在输入卡下方，和 dsh 的统计行一致；点开分解面板（详情栏也显示上下文）。
+ * - 页脚左侧的实时速率只在生成时出现：首字耗时 + 最近窗口的输出速率（不累计平均，落定后保留最近一次）。
  * - 指令菜单：整条输入还是 `/片段` 时在卡片上方弹出可选项（↑↓/Enter/Tab/Esc）。
+ * - 触屏设备（`pointer: coarse`）上 Enter 只换行，发送只走按钮；桌面仍是 Enter 发送。
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	type KeyboardEvent as ReactKeyboardEvent,
+	type ReactNode,
+} from "react";
 import { store } from "../store/app-store";
 import { type CommandSpec, availableCommands, matchCommands, skillCommands, slashQuery, usageOf } from "../store/commands";
 import { fetchConversationSkills, modelKey, type ConversationSkill, type ModelInfo } from "../api";
-import { isComposingEvent } from "./composer-keys";
+import { enterIntent, isComposingEvent } from "./composer-keys";
 import {
 	ActivityIcon,
 	ChevronDownIcon,
@@ -20,19 +31,25 @@ import {
 	PlusIcon,
 	SendIcon,
 	ShieldIcon,
+	SpeedIcon,
 	StarFilledIcon,
 	StarOutlineIcon,
 	StopIcon,
 	TokenIcon,
 } from "./icons";
-import { useApp } from "./hooks";
+import { useApp, useSoftKeyboard } from "./hooks";
 import { modeLabel, presetOf } from "./preset";
 import { displayBaseName } from "./format";
+import { formatFirstToken, formatRate, type LiveRate } from "../store/live-rate";
 import { WorkspaceBrowser, type WorkspaceBrowserMode } from "./WorkspaceBrowser";
 
 const INPUT_MAX_HEIGHT = 260;
 /** 菜单最多列出的指令条数（再多也没人往下翻）。 */
 const MENU_LIMIT = 8;
+/** 模型下拉距屏幕左右边缘的最小留白（只用在触屏窄屏上）。 */
+const MODEL_MENU_MARGIN = 8;
+/** 实时速率的本地推进间隔：partial 之间也按当前时间重算，模型停顿时数字会回落。 */
+const LIVE_RATE_TICK_MS = 500;
 
 // —— Composer 席位 ——
 
@@ -57,6 +74,8 @@ function Composer({ hero = false }: { hero?: boolean }): ReactNode {
 	const [value, setValue] = useState("");
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const disabled = app.conversationId === undefined;
+	// 触屏软键盘上 Enter 只换行，发送只走按钮（桌面不变）。
+	const softKeyboard = useSoftKeyboard();
 
 	// —— 指令菜单 ——
 	const [active, setActive] = useState(0);
@@ -207,7 +226,7 @@ function Composer({ hero = false }: { hero?: boolean }): ReactNode {
 				setActive((activeIndex - 1 + count) % count);
 				return;
 			}
-			if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+			if ((e.key === "Enter" && !e.shiftKey && !softKeyboard) || e.key === "Tab") {
 				e.preventDefault();
 				accept(options[activeIndex]!);
 				return;
@@ -219,9 +238,12 @@ function Composer({ hero = false }: { hero?: boolean }): ReactNode {
 				return;
 			}
 		}
-		if (e.key === "Enter" && !e.shiftKey) {
+		if (e.key === "Enter") {
+			const intent = enterIntent(e, softKeyboard);
+			// 换行交回浏览器：手机输入法的回车就是换行键。
+			if (intent === "newline") return;
 			e.preventDefault();
-			send(e.ctrlKey || e.metaKey ? "alternate" : "primary");
+			send(intent);
 		}
 	};
 
@@ -255,7 +277,7 @@ function Composer({ hero = false }: { hero?: boolean }): ReactNode {
 							</div>
 						))}
 					</div>
-					<div className="cmd-foot">↑↓ 选择 · Enter 补全 · Esc 关闭</div>
+					<div className="cmd-foot">{softKeyboard ? "点选补全 · 点空白关闭" : "↑↓ 选择 · Enter 补全 · Esc 关闭"}</div>
 				</div>
 			)}
 			<div className="composer">
@@ -278,7 +300,14 @@ function Composer({ hero = false }: { hero?: boolean }): ReactNode {
 									? "描述你想完成的事，/ 调用指令"
 									: "发消息或创建任务，/ 调用指令"
 					}
-					title={busy ? "Enter 排队发送 · Ctrl/Cmd+Enter 改用另一种投递方式" : "Enter 发送 · Shift+Enter 换行"}
+					title={
+						softKeyboard
+							? "Enter 换行 · 点右侧按钮发送"
+							: busy
+								? "Enter 排队发送 · Ctrl/Cmd+Enter 改用另一种投递方式"
+								: "Enter 发送 · Shift+Enter 换行"
+					}
+					enterKeyHint={softKeyboard ? "enter" : "send"}
 					value={value}
 					onChange={(e) => {
 						setValue(e.target.value);
@@ -344,6 +373,10 @@ function WorkspaceChip(): ReactNode {
 	const [mode, setMode] = useState<WorkspaceBrowserMode>("switch");
 	const none = app.conversationId === undefined;
 	const settings = app.workspace;
+	// 设置还在路上（刚切换会话）：文字继续沿用上一份（不闪），但这次点击先不响应——
+	// 「换目录」的起点必须是当前会话自己的目录。不真的 disabled：那会染灰（opacity .55），
+	// 切换会话的那一瞬间就能看出来。
+	const locked = none || app.settingsPending || settings === undefined;
 	const closeBrowser = useCallback(() => setOpen(false), []);
 
 	// chip / 侧栏工作区行打开「换工作目录」，侧栏的加号打开「新建工作区」。
@@ -367,8 +400,8 @@ function WorkspaceChip(): ReactNode {
 	// 切换会话或设置还没加载好时关闭「换目录」选择器：不能拿上一个会话的目录做选择。
 	// 「新建工作区」不依赖当前会话设置，创建过程中也不该被设置刷新关掉。
 	useEffect(() => {
-		if (mode === "switch" && (none || settings === undefined)) setOpen(false);
-	}, [mode, none, settings]);
+		if (mode === "switch" && locked) setOpen(false);
+	}, [mode, locked]);
 
 	return (
 		<div className="ws-anchor">
@@ -379,8 +412,10 @@ function WorkspaceChip(): ReactNode {
 				aria-expanded={open}
 				aria-haspopup="dialog"
 				disabled={none || settings === undefined}
+				aria-disabled={app.settingsPending || undefined}
 				title={settings?.cwd ?? "工作目录"}
 				onClick={() => {
+					if (locked) return;
 					setMode("switch");
 					setOpen(true);
 				}}
@@ -518,6 +553,28 @@ function ModelArea(): ReactNode {
 			menu?.querySelector<HTMLElement>(".model-item.is-current .model-item-name") ??
 			menu?.querySelector<HTMLElement>(".model-item-name");
 		target?.focus();
+	}, [open]);
+
+	// 下拉靠模型区右边沿定位，而模型区在手机上并不贴屏：300px 的菜单会从左边溢出屏幕。
+	// 打开后量一次，超出就整体右移（桌面放得下，transform 保持空）。用 layout effect：
+	// 要在第一次绘制前挪好，否则会先闪一下被切掉半边的菜单。
+	useLayoutEffect(() => {
+		if (!open) return;
+		const menu = menuRef.current;
+		if (menu === null) return;
+		const clamp = (): void => {
+			menu.style.transform = "";
+			const left = menu.getBoundingClientRect().left;
+			if (left < MODEL_MENU_MARGIN) {
+				menu.style.transform = `translateX(${MODEL_MENU_MARGIN - left}px)`;
+			}
+		};
+		clamp();
+		window.addEventListener("resize", clamp);
+		return () => {
+			window.removeEventListener("resize", clamp);
+			menu.style.transform = "";
+		};
 	}, [open]);
 
 	const currentInfo = catalog?.models.find((model) => modelKey(model) === currentKey);
@@ -806,6 +863,66 @@ function ContextRing({ percent }: { percent: number | null }): ReactNode {
 	);
 }
 
+// —— 实时速率（只量当前这次生成，不累计平均） ——
+
+/**
+ * 实时速率读数（纯展示，单测直接渲染）：`首字 0.8s · 42 tok/s`。
+ * 流式期间拿不到 provider 的真实 token 数，速率按字符估算；首字耗时是客户端实测。
+ * 回答落定后仍在（`settled`）：同一组数字不再更新，tooltip 会标明是「最近一次回答」。
+ */
+export function LiveRateReading({ rate }: { rate: LiveRate }): ReactNode {
+	const { firstTokenMs, tokensPerSecond, settled } = rate;
+	// 两个读数都没有时不留一个只有图标的空格（正常流程里出现不了，纯展示保持自洽）。
+	if (firstTokenMs === undefined && tokensPerSecond === undefined) return null;
+	const speed = tokensPerSecond === undefined ? undefined : `${formatRate(tokensPerSecond)} tok/s`;
+	const first = firstTokenMs === undefined ? undefined : `首字 ${formatFirstToken(firstTokenMs)}`;
+	const lead = settled === true ? "最近一次回答" : "实时速率";
+	const detail =
+		first === undefined
+			? `${speed ?? ""}（按字符估算，只算最近 2 秒）`
+			: speed === undefined
+				? `${first}：请求开始到第一个内容块`
+				: `${first}：请求开始到第一个内容块 · ${speed}：最近 2 秒的输出（按字符估算，不累计平均）`;
+	return (
+		<span
+			id="live-rate"
+			className={`usage-pill usage-pill-live${speed === undefined ? "" : " has-rate"}`}
+			title={`${lead} · ${detail}`}
+			data-settled={settled === true ? "true" : undefined}
+			data-first-token={firstTokenMs === undefined ? undefined : Math.round(firstTokenMs)}
+			data-tokens-per-second={tokensPerSecond === undefined ? undefined : tokensPerSecond.toFixed(1)}
+		>
+			<SpeedIcon />
+			{first !== undefined && (
+				<>
+					<span className="usage-live-first">{first}</span>
+					{speed !== undefined && <span className="usage-sep">·</span>}
+				</>
+			)}
+			{speed !== undefined && <span className="usage-live-rate">{speed}</span>}
+		</span>
+	);
+}
+
+/**
+ * 页脚速率：每个 view 重渲一次（速率跟着流式 partial 走）；
+ * partial 之间再由本地计时器推进 `now`，模型停顿时速率回落。
+ * 回答落定后 store 保留最近一次读数（settled），所以这一格不会随运行结束而消失。
+ */
+function LiveRatePill(): ReactNode {
+	const app = useApp();
+	useSyncExternalStore(store.subscribeDocs, store.getDocsVersion);
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!app.busy) return;
+		setNow(Date.now());
+		const timer = window.setInterval(() => setNow(Date.now()), LIVE_RATE_TICK_MS);
+		return () => window.clearInterval(timer);
+	}, [app.busy]);
+	const rate = store.getLiveRate(now);
+	return rate === undefined ? null : <LiveRateReading rate={rate} />;
+}
+
 function UsageMeter(): ReactNode {
 	const app = useApp();
 	const [open, setOpen] = useState(false);
@@ -841,9 +958,9 @@ function UsageMeter(): ReactNode {
 		};
 	}, [open]);
 
-	if (app.conversationId === undefined || app.heroEmpty || app.blank || (usage.tokens <= 0 && app.context === null)) {
-		return null;
-	}
+	if (app.conversationId === undefined || app.heroEmpty || app.blank) return null;
+	// 还没有任何用量/上下文时也先留着这一行：新会话的第一轮要能看到实时速率。
+	if (usage.tokens <= 0 && app.context === null && !app.busy) return null;
 	const percent = app.context?.percent ?? null;
 	const percentText =
 		percent === null
@@ -859,17 +976,18 @@ function UsageMeter(): ReactNode {
 
 	return (
 		<div id="usage-dock" className="usage-dock" ref={rootRef}>
+			<LiveRatePill />
+			{usage.tokens > 0 && (
+				<span id="usage-tokens" className="usage-pill" title="累计 token 与缓存命中率">
+					<TokenIcon />
+					{`${formatTokens(usage.tokens)} tok`}
+					{cacheRate !== null && <span className="usage-cache">{` · 缓存命中 ${cacheRate}%`}</span>}
+				</span>
+			)}
 			{stats.steps > 0 && (
 				<span className="usage-pill usage-pill-activity" title="本会话的轮次与回答步数">
 					<ActivityIcon />
 					{`${stats.rounds} 轮 ${stats.steps} 步`}
-				</span>
-			)}
-			{usage.tokens > 0 && (
-				<span className="usage-pill" title="累计 token 与缓存命中率">
-					<TokenIcon />
-					{`${formatTokens(usage.tokens)} tok`}
-					{cacheRate !== null && ` · 缓存命中 ${cacheRate}%`}
 				</span>
 			)}
 			<button

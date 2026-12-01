@@ -1,0 +1,37 @@
+// 可选的 Gradle 镜像，只影响本机构建，不改项目里的仓库顺序。
+//
+// 国内直连 dl.google.com / repo.maven.apache.org 每个文件 3–4 秒，AGP 的依赖树有几百个文件，
+// 首次构建会因此多花十几分钟。镜像实测 0.1 秒/文件。
+//
+// 用法（显式开启，默认不启用——海外网络下镜像反而可能更慢）：
+//   STELLA_MAVEN_MIRROR=1 npm run build:apk --workspace @stella/mobile
+// 或手动：
+//   ./gradlew assembleDebug -I ../scripts/maven-mirror.gradle
+
+def mirrors = [
+  'https://maven.aliyun.com/repository/google',
+  'https://maven.aliyun.com/repository/public',
+  'https://maven.aliyun.com/repository/gradle-plugin',
+]
+
+settingsEvaluated { settings ->
+  settings.pluginManagement.repositories {
+    mirrors.each { m -> maven { url = m } }
+    gradlePluginPortal()
+  }
+}
+
+allprojects { project ->
+  buildscript {
+    repositories {
+      mirrors.each { m -> maven { url = m } }
+      google()
+      mavenCentral()
+    }
+  }
+  repositories {
+    mirrors.each { m -> maven { url = m } }
+    google()
+    mavenCentral()
+  }
+}

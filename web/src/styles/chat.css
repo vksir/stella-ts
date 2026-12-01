@@ -211,9 +211,14 @@
 	height: 16px;
 }
 
-.action:hover {
+.action:hover:not(:disabled) {
 	background: var(--surface-hover);
 	color: var(--ink-2);
+}
+
+/* 分支提交中：按钮占着位置但不可再点（防止重复 fork）。 */
+.action:disabled {
+	opacity: 0.45;
 }
 
 /* ---------- 思考块（技能卡 / 工具卡通用折叠语义） ---------- */

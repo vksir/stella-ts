@@ -546,13 +546,14 @@ html[data-theme="dark"] .preset-select {
 }
 
 .session-main {
+	position: relative;
 	flex: 1;
 	min-width: 0;
 	height: 32px;
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	padding: 0 8px 0 34px;
+	padding: 0 8px 0 10px;
 	border-radius: 10px;
 	color: var(--ink-3);
 	font-size: 14px;
@@ -565,6 +566,58 @@ html[data-theme="dark"] .preset-select {
 
 .si-rail-char {
 	display: none;
+}
+
+/* 会话状态：运行中（转环）/ 跑完未读（实心点）/ 已读（留白，不画图标）。16px 槽位始终
+   保留，标题左沿对齐：10px 内边距 + 16px 槽位 + 8px 间距 = 原来的 34px。 */
+.si-status {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	display: grid;
+	place-items: center;
+	color: var(--ink-5);
+}
+
+.si-status[data-state="working"] {
+	color: var(--accent);
+}
+
+.si-status[data-state="unread"] {
+	color: var(--success);
+}
+
+/* 归档行保留空槽位，标题不左移（dsh 同构）。 */
+.si-status[data-state="archived"] {
+	visibility: hidden;
+}
+
+.si-status-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.si-spinner {
+	display: block;
+}
+
+.si-spinner-rotate {
+	transform-origin: 12px 12px;
+	animation: si-status-spin 1.05s linear infinite;
+}
+
+@keyframes si-status-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.si-spinner-rotate {
+		animation: none;
+	}
 }
 
 .si-title {
@@ -581,15 +634,6 @@ html[data-theme="dark"] .preset-select {
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 	transition: opacity var(--transition) ease;
-}
-
-.si-live {
-	flex: none;
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--accent);
-	animation: pulseDot 1.6s ease-in-out infinite;
 }
 
 .si-archived {
@@ -1015,9 +1059,32 @@ html[data-theme="dark"] .preset-select {
 	}
 
 	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-title,
-	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-time,
-	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-live {
+	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-time {
 		display: none;
+	}
+
+	/* 窄栏只把运行中 / 未读做成图标角标；已读不画（否则每个会话都挂一个空圈）。 */
+	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-status {
+		position: absolute;
+		top: 1px;
+		right: 4px;
+		width: 10px;
+		height: 10px;
+	}
+
+	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-status[data-state="read"],
+	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-status[data-state="archived"] {
+		display: none;
+	}
+
+	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-status-dot {
+		width: 5px;
+		height: 5px;
+	}
+
+	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-spinner {
+		width: 10px;
+		height: 10px;
 	}
 
 	.frame[data-sidebar-collapsed="true"]:not([data-sidebar-drawer]) .si-rail-char {

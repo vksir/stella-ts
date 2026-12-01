@@ -1,0 +1,21 @@
+# Expo / Metro
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# 原生工程是 prebuild 产物（CNG）：不入库，由 app.json + config plugin 决定
+# 无障碍/通知的原生代码写在 modules/ 下，由插件注入，不手改 android/
+/android
+/ios
+
+# 本地 SDK 路径与构建产物
+local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# 测试产物
+coverage/

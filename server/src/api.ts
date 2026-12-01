@@ -2,6 +2,8 @@
  * HTTP API：Hono 应用工厂。
  *
  * - GET /api/conversations：会话列表（含标题、创建时间、归档标记；已删除的会话被过滤）。
+ * - GET /api/runs：运行中的会话 id（侧栏状态图标用）。来自 pi-durable 任务图的内存快照，
+ *   含子代理的子会话；客户端按自己的会话列表取交集。
  * - POST /api/conversations：新建会话（首个是保留的 root 会话），同一 commit 写入元数据（创建时间）。
  * - POST /api/conversations/:id/messages：提交当前消息（客户端只发新消息，不带历史——服务端权威）。
  *   提交 admission 与首条消息的标题写入在同一 commit；回答由 pi-durable 的 generation 提交为
@@ -15,6 +17,9 @@
  * - POST /api/conversations/:id/archive：归档会话（可恢复的隐藏）。先 abort（语义同停止，已生成
  *   内容保留），再置 archived 标记；列表仍返回该会话（带 archived: true），由前端按筛选决定是否显示。
  * - POST /api/conversations/:id/unarchive：取消归档，清零 archived 标记。
+ * - POST /api/conversations/:id/fork：从某个已完成轮次的末尾分支出一段新会话。body { at: <收尾回答条目 ID> }；
+ *   服务端把 at 归一到该轮次的末尾（不让 fork 点落在轮次中间），新会话继承父会话到那一刻的全部条目，
+ *   并显式继承预设与技能快照（`SkillSnapshot` 的 fork 语义是 initial）。标题沿用父标题并递增序号。
  * - POST /api/conversations/:id/reuse：复用空白会话前刷新能力与技能快照。空白没有历史，
  *   可以安全地按当前预设/技能目录重新解析 `pi.agent` 与 `SkillSnapshot`（新加的技能如
  *   bilibili 不会因为空白创建得早而缺失）；已发首条消息的会话返回 409。
@@ -62,7 +67,16 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getCurrentSystemPrompt, toToolDeclaration } from "@earendil-works/pi-ai";
-import type { AgentChange, Conversation, EntryId, ModelRef, Submission, SubmissionId, Tx } from "@earendil-works/pi-durable";
+import type {
+	AgentChange,
+	Conversation,
+	Cursor,
+	EntryId,
+	ModelRef,
+	Submission,
+	SubmissionId,
+	Tx,
+} from "@earendil-works/pi-durable";
 import { AssistantEntry, ConversationBusy, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -96,6 +110,7 @@ import {
 } from "./auth.js";
 import { resolvePresetAgent, presetSummaries } from "./presets.js";
 import { buildModelCatalog } from "./providers.js";
+import { RunningSessions } from "./runs.js";
 import type { Stella } from "./stella.js";
 
 /** 观察窗口上限：初始 view 携带最近 config.entryWindow 条（默认 200），
@@ -103,6 +118,8 @@ import type { Stella } from "./stella.js";
 const WATCH_WINDOW_MAX = { max: 400 } as const;
 /** 视图窗口之外的翻页单页上限。 */
 const ENTRIES_PAGE_LIMIT = 200;
+/** 轮次末尾扫描上限：一轮的条目通常几十条，设上限防止异常历史把分支请求拖住。 */
+const ROUND_SCAN_LIMIT = 400;
 const SSE_PING_MS = 15_000;
 /** API 请求体上限：要容纳长粘贴，但不能让未鉴权请求拿大 body 打爆内存。 */
 const API_BODY_LIMIT_BYTES = 4 * 1024 * 1024;
@@ -123,6 +140,8 @@ const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export function createApp(stella: Stella): Hono {
 	const app = new Hono();
 	const { harness } = stella;
+	/** 运行中会话的内存快照：第一次问 /api/runs 时挂上任务图观察。 */
+	const runningSessions = new RunningSessions(harness);
 	/** 上下文占用缓存：键 = 最新条目 + 模型 + 工具集，流式 partial 不触发重算。 */
 	const contextCache = new Map<number, { key: string; value: ContextOccupancy }>();
 	/** 明文请求只记一次日志，避免公网扫描把日志打爆。 */
@@ -350,6 +369,10 @@ export function createApp(stella: Stella): Hono {
 		return c.json({ conversations });
 	});
 
+	app.get("/api/runs", async (c) => {
+		return c.json({ running: await runningSessions.list(BACKGROUND_CONTEXT) });
+	});
+
 	app.post("/api/conversations", async (c) => {
 		let body: unknown = {};
 		try {
@@ -434,6 +457,69 @@ export function createApp(stella: Stella): Hono {
 			(await tx.doc(ConversationMeta, conversation.id)).archived = false;
 		}, BACKGROUND_CONTEXT);
 		return c.json({ ok: true });
+	});
+
+	// —— 分支：从某个已完成轮次的末尾复制出一段独立会话（fork） ——
+
+	/**
+	 * 客户端在轮次末尾的复制按钮旁点「分支」时调用。
+	 *
+	 * - `at` 是收尾回答的条目 ID；服务端把它归一到该轮次的末尾（`roundEndEntry`），
+	 *   新会话继承父会话到那一刻的全部条目，之后独立继续。
+	 * - 标题沿用父标题并递增序号（与 dsh 同构），避免侧栏出现两个同名会话。
+	 * - 技能快照不随 fork 自动复制（`SkillSnapshot` 声明 `fork: "initial"`），必须在 init 里显式继承；
+	 *   否则新会话的系统提示没有技能目录，模型看到的前缀与父会话不同。
+	 * - fork 出的会话是宿主会话（ownerless），出现在侧栏；父会话的后续条目不受影响。
+	 */
+	app.post("/api/conversations/:id/fork", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		let body: unknown;
+		try {
+			body = await c.req.json();
+		} catch {
+			return c.json({ error: "请求体应为 JSON" }, 400);
+		}
+		const at = readEntryId(body);
+		if (at === undefined) return c.json({ error: "请求体应为 { at: <条目 ID> }（正整数）" }, 400);
+		// 确认 at 是本会话的可见条目，且是一条已落定的助手回答（中断/失败的轮次不完整，不能分支）。
+		const target = (
+			await conversation.entries(
+				{ minEntryId: at as EntryId, maxEntryId: at as EntryId, order: "ascending" },
+				1,
+				undefined,
+				BACKGROUND_CONTEXT,
+			)
+		).items[0];
+		if (target === undefined || target.id !== at) return c.json({ error: "条目不存在" }, 404);
+		if (target.kind !== "pi.assistant") return c.json({ error: "只能从已完成轮次的收尾回答分支" }, 400);
+		const stopReason = (target.model?.[0] as { stopReason?: string } | undefined)?.stopReason;
+		if (stopReason === "aborted" || stopReason === "error") {
+			return c.json({ error: "中断或失败的轮次不能分支" }, 400);
+		}
+		const forkAt = await roundEndEntry(conversation, at as EntryId);
+		const taken = await conversationTitles(stella);
+		const child = await conversation.fork(
+			forkAt,
+			{
+				ownership: { kind: "ownerless" },
+				init: async (tx, childId) => {
+					const parentMeta = await tx.doc(ConversationMeta, conversation.id);
+					const parentSkills = await tx.doc(SkillSnapshot, conversation.id);
+					Object.assign(await tx.doc(ConversationMeta, childId), initialConversationMeta(), {
+						preset: parentMeta.preset,
+						title: forkedTitle(parentMeta.title, taken),
+					});
+					Object.assign(await tx.doc(SkillSnapshot, childId), {
+						catalog: parentSkills.catalog,
+						entries: parentSkills.entries,
+					});
+				},
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const meta = await harness.snapshot(ConversationMeta, child.id, BACKGROUND_CONTEXT);
+		return c.json({ id: child.id, title: meta?.title ?? null }, 201);
 	});
 
 	// —— 复用空白会话：按当前预设/技能目录重新定格能力与技能快照 ——
@@ -1173,6 +1259,13 @@ function readEntryBound(raw: string | undefined): number | undefined {
 	return Number.isInteger(value) && value >= 1 ? value : undefined;
 }
 
+/** 请求体 { at: number }：要分支的条目 ID（正整数）；缺失或非法时 undefined。 */
+function readEntryId(body: unknown): number | undefined {
+	if (typeof body !== "object" || body === null) return undefined;
+	const value = (body as { at?: unknown }).at;
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+}
+
 /** 请求体 { requestId?: string }：相同 requestId 的重复提交会被去重（GLOSSARY「提交」）。 */
 function readRequestId(body: unknown): string | undefined {
 	if (typeof body !== "object" || body === null) return undefined;
@@ -1184,6 +1277,64 @@ async function requireConversation(stella: Stella, rawId: string): Promise<Conve
 	const id = Number.parseInt(rawId, 10);
 	if (!Number.isInteger(id) || id < 1) return undefined;
 	return stella.harness.conversation(id as Conversation["id"], BACKGROUND_CONTEXT);
+}
+
+/**
+ * 把 fork 点归一到轮次末尾（GLOSSARY「轮次」）：一轮从用户输入开始，到下一次用户输入之前结束。
+ * 从 at 往后扫到下一条 `pi.user` / 技能条目之前；已到会话末尾就是最后一条。
+ * 这样即使收尾回答后面还跟着工具结果或通知，分支也不会停在半轮上。
+ */
+async function roundEndEntry(conversation: Conversation, at: EntryId): Promise<EntryId> {
+	let last: EntryId = at;
+	let scanned = 0;
+	let cursor: Cursor | undefined;
+	for (;;) {
+		const page = await conversation.entries(
+			{ minEntryId: at, order: "ascending" },
+			100,
+			cursor,
+			BACKGROUND_CONTEXT,
+		);
+		for (const entry of page.items) {
+			if (entry.id !== at && (entry.kind === "pi.user" || entry.kind === SKILL_ENTRY_KIND)) return last;
+			last = entry.id;
+			if (++scanned >= ROUND_SCAN_LIMIT) return last;
+		}
+		cursor = page.next;
+		if (cursor === undefined) return last;
+	}
+}
+
+/** 侧栏已占用的会话标题（分支标题递增时跳过）；只算宿主会话，已删除的不算。 */
+async function conversationTitles(stella: Stella): Promise<Set<string>> {
+	return stella.harness.commit(async (tx) => {
+		const titles = new Set<string>();
+		const page = await tx.scanConversations({}, 500);
+		for (const record of page.items) {
+			if (record.owner !== undefined) continue;
+			const meta = await tx.doc(ConversationMeta, record.id);
+			if (meta.deleted || meta.title === null || meta.title.trim().length === 0) continue;
+			titles.add(meta.title);
+		}
+		return titles;
+	}, BACKGROUND_CONTEXT);
+}
+
+/** 分支会话的标题：父标题后追加递增序号，跳过已占用的标题（`标题(1)`、`标题(2)`…）。 */
+function forkedTitle(parent: string | null, taken: ReadonlySet<string>): string {
+	const base = parent === null || parent.trim().length === 0 ? "会话" : parent.trim();
+	let next = incrementTitle(base);
+	while (taken.has(next)) next = incrementTitle(next);
+	return next;
+}
+
+/** 末位 `(N)` 递增；没有序号时从 `(1)` 开始。 */
+function incrementTitle(title: string): string {
+	const match = /^(.*?)\((\d+)\)$/.exec(title);
+	if (match !== null && match[1] !== undefined && match[2] !== undefined) {
+		return `${match[1]}(${Number.parseInt(match[2], 10) + 1})`;
+	}
+	return `${title}(1)`;
 }
 
 /** 创建会话的 init 回调：在创建 commit 里写入会话元数据初值（创建时间、预设）。 */

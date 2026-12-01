@@ -15,6 +15,7 @@ import { IncrementalMarkdown } from "../markdown/incremental";
 import { MarkdownBlocks } from "../markdown/view";
 import { copyText } from "../platform";
 import {
+	BranchIcon,
 	CheckCircleIcon,
 	ChevronRightIcon,
 	CheckIcon,
@@ -91,6 +92,7 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 		case "assistant":
 			return (
 				<AssistantNode
+					entryId={node.entryId}
 					text={node.text}
 					thinking={node.thinking}
 					calls={node.calls}
@@ -223,6 +225,7 @@ export function ThinkingBlock({ thinking, streaming = false }: { thinking: strin
 // —— 助手消息：思考/markdown/工具 + 悬停操作行 ——
 
 export function AssistantNode({
+	entryId,
 	text,
 	thinking,
 	calls,
@@ -232,6 +235,8 @@ export function AssistantNode({
 	aborted,
 	finale,
 }: {
+	/** 该回答的条目 ID：仅在收尾行上提供分支入口（fork 需以此为锚点）。 */
+	entryId?: number;
 	text: string;
 	thinking?: string;
 	calls: ToolCard[];
@@ -280,9 +285,17 @@ export function AssistantNode({
 					)}
 					{text.length === 0 && calls.length === 0 && <span className="flow-placeholder">（无文本内容）</span>}
 				</div>
-				{/* 操作行只在轮次末尾出现：复制、token 与时间描述的是「这一轮」，不是每条正文。 */}
+				{/* 操作行只在轮次末尾出现：复制、token 与时间描述的是「这一轮」，不是每条正文。
+				   分支同样只在轮次末尾提供：服务端会把 fork 点归一到整轮末尾。 */}
 				{(finale === true || aborted === true) && (
-					<MessageActions text={text} timestamp={timestamp} tokens={tokens} aborted={aborted} clock="end" />
+					<MessageActions
+						text={text}
+						timestamp={timestamp}
+						tokens={tokens}
+						aborted={aborted}
+						clock="end"
+						onFork={finale === true && entryId !== undefined ? () => store.forkAt(entryId) : undefined}
+					/>
 				)}
 			</div>
 		</div>
@@ -318,16 +331,20 @@ function MessageActions({
 	tokens,
 	aborted,
 	clock,
+	onFork,
 }: {
 	text: string;
 	timestamp?: number;
 	tokens?: number;
 	aborted?: boolean;
 	clock: "start" | "end";
+	/** 分支（fork）动作：只在轮次末尾的收尾行传入。 */
+	onFork?: () => Promise<boolean> | void;
 }): ReactNode | null {
 	const [copied, setCopied] = useState(false);
+	const [forking, setForking] = useState(false);
 	const stamp = formatStamp(timestamp);
-	if (text.length === 0 && stamp.length === 0 && tokens === undefined) return null;
+	if (text.length === 0 && stamp.length === 0 && tokens === undefined && onFork === undefined) return null;
 	const time = stamp.length > 0 ? <span className="msg-stamp">{stamp}</span> : null;
 	const copy =
 		text.length > 0 ? (
@@ -357,10 +374,27 @@ function MessageActions({
 			</span>
 		) : null;
 	const stopped = aborted === true ? <span className="msg-stopped">已中断</span> : null;
+	const fork =
+		onFork === undefined ? null : (
+			<button
+				type="button"
+				className="action"
+				title="从这一轮分支出新会话"
+				aria-label="从这一轮分支出新会话"
+				disabled={forking}
+				onClick={() => {
+					setForking(true);
+					void Promise.resolve(onFork()).finally(() => setForking(false));
+				}}
+			>
+				<BranchIcon />
+			</button>
+		);
 	return (
 		<div className="msg-actions" data-clock={clock}>
 			{clock === "start" ? time : null}
 			{copy}
+			{fork}
 			{stopped}
 			{usage}
 			{clock === "end" ? time : null}
