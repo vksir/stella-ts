@@ -842,6 +842,16 @@
 	margin: 0 0 6px;
 }
 
+/* 待办项：勾选框顶掉圆点，正文跟在勾选框后面（tight 列表里正文不在 <p> 里）。 */
+.md li.task-list-item {
+	list-style: none;
+}
+
+/* 勾选框拉回原圆点的位置，正文与普通列表项左对齐。 */
+.md li.task-list-item input[type="checkbox"] {
+	margin-left: -14px;
+}
+
 .md li::marker {
 	color: var(--ink-4);
 }

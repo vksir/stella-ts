@@ -83,6 +83,14 @@ describe("Markdown 渲染契约", () => {
 		expect(task).toContain("checked");
 		expect(task).toContain('aria-label="已勾选"');
 		expect(task).toContain('aria-label="未勾选"');
+
+		// 待办项：类名给 CSS 关圆点，且 tight 列表的 li 里不能再包 <p>
+		// —— 包了就是「勾选框 / 正文」两行（改版前的 bug）。
+		expect(task).toContain('class="contains-task-list"');
+		expect(task).toContain('class="task-list-item"');
+		for (const item of task.match(/<li class="task-list-item">[\s\S]*?<\/li>/g) ?? []) {
+			expect(item).not.toContain("<p>");
+		}
 	});
 
 	it("引用块递归渲染内部块", () => {

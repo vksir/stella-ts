@@ -1,26 +1,28 @@
 /**
- * mdast → React 渲染器：类名与 DOM 结构对齐 legacy/markdown.ts
- * （.md / .code-block / .code-banner / .code-lang / .code-copy / .table-scroll /
- *  .table-fill / .inline-code；软换行→br；图片降级链接；链接仅 http/https）。
+ * mdast → React 渲染器：块级 mdast 交给 `mdast-util-to-hast` 转 hast，
+ * 再由 `hast-util-to-jsx-runtime` 转 JSX。
  *
- * 每个块组件按 ast 节点引用 memo——冻结块引用不变则子树不重渲。
+ * 分层（改动前先读这里）：
+ * - 解析与增量在 `incremental.ts`：块级冻结，node 引用不变则整块 memo 不重渲。
+ * - 本文件的职责只剩「块 → 元素」：先把 mdast 里几处与聊天语义不同的地方改写成
+ *   官方能直接转的形状（软换行→br、HTML 当纯文本、引用式链接取子节点），
+ *   再按元素名覆盖需要定制的节点（代码块 / 表格 / 链接 / 图片 / 勾选框）。
+ * - 结构（tight/loose 列表、嵌套、表格对齐、引用块）由官方转换器保证，不再手写
+ *   分支；样式仍由 `.md` 下的元素选择器兜底。
+ *
+ * 与自研版本的行为差异（有意保留的自研语义）：
+ * - 链接仅 http(s) 可点（官方默认照抄 href，javascript: 会漏进来）。
+ * - 本机绝对路径出图（`/api/fs/image`），远端图片降级为链接，不在聊天里加载。
+ * - 行内代码带 `.inline-code`（官方无类名）。
+ * - 表格外包 `.table-scroll.table-fill`（官方直接给 `<table>`）。
  */
 
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
-import type {
-	Blockquote,
-	Code,
-	Heading,
-	InlineCode,
-	List,
-	ListItem,
-	Paragraph,
-	PhrasingContent,
-	Root,
-	Table,
-	TableRow,
-	Text,
-} from "mdast";
+import { jsx, jsxs } from "react/jsx-runtime";
+import { toHast } from "mdast-util-to-hast";
+import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
+import type { Root } from "mdast";
+import type { Element, Nodes as HastNodes } from "hast";
 import { highlightCode, highlightStreaming, isSupportedLang } from "./highlight";
 import { LocalImage } from "./local-image";
 import { isLocalImagePath } from "../api";
@@ -52,99 +54,105 @@ function safeHref(url: string): string | undefined {
 	return /^https?:\/\//i.test(url) ? url : undefined;
 }
 
-// —— 行内渲染 ——
+// —— mdast 预处理：把聊天语义写进树里，再交给官方转换 ——
 
-function renderInline(nodes: readonly PhrasingContent[] | undefined, keyBase = ""): ReactNode[] {
-	if (nodes === undefined) return [];
-	return nodes.map((node, index) => {
-		const key = `${keyBase}${index}`;
-		switch (node.type) {
-			case "text": {
-				const value = (node as Text).value;
-				// 无软换行时直接返回文本（不包 span）：DOM 更小、文本选择更自然；
-				// 有软换行才需穿插 <br/>，用 Fragment 承载。
-				if (!value.includes("\n")) return value;
-				const parts = value.split("\n");
-				return (
-					<Fragment key={key}>
-						{parts.map((part, partIndex) => (
-							<Fragment key={partIndex}>
-								{partIndex > 0 && <br />}
-								{part}
-							</Fragment>
-						))}
-					</Fragment>
-				);
-			}
-			case "inlineCode":
-				return (
-					<code key={key} className="inline-code">
-						{(node as InlineCode).value}
-					</code>
-				);
-			case "strong":
-				return <strong key={key}>{renderInline(node.children, `${key}-`)}</strong>;
-			case "emphasis":
-				return <em key={key}>{renderInline(node.children, `${key}-`)}</em>;
-			case "delete":
-				return <del key={key}>{renderInline(node.children, `${key}-`)}</del>;
-			case "link": {
-				const href = safeHref(node.url);
-				if (href === undefined) return <span key={key}>{renderInline(node.children, `${key}-`)}</span>;
-				return (
-					<a key={key} href={href} target="_blank" rel="noreferrer noopener">
-						<svg
-							viewBox="0 0 24 24"
-							width="12"
-							height="12"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.6"
-							strokeLinecap="round"
-							aria-hidden="true"
-						>
-							<circle cx="12" cy="12" r="9.5" />
-							<path d="M2.5 12h19M12 2.5c2.6 2.6 2.6 16.4 0 19M12 2.5c-2.6 2.6-2.6 16.4 0 19" />
-						</svg>
-						{renderInline(node.children, `${key}-`)}
-					</a>
-				);
-			}
-			case "image": {
-				// 本机绝对路径出图（截图、二维码）；其他一律降级为链接。
-				if (isLocalImagePath(node.url)) {
-					return (
-						<span key={key} className="md-img">
-							<LocalImage path={node.url} alt={node.alt ?? undefined} />
-						</span>
-					);
-				}
-				const href = safeHref(node.url);
-				if (href === undefined) return <span key={key}>{node.alt ?? node.url}</span>;
-				return (
-					<a key={key} href={href} target="_blank" rel="noreferrer noopener">
-						{node.alt && node.alt.length > 0 ? node.alt : node.url}
-					</a>
-				);
-			}
-			case "break":
-				return <br key={key} />;
-			case "html":
-				return <span key={key}>{node.value}</span>;
-			default:
-				return <span key={key}>{renderInline((node as { children?: PhrasingContent[] }).children, `${key}-`)}</span>;
+type MdastBlock = Root["children"][number];
+
+/**
+ * mdast 节点是冻结块的共享引用，不能就地改；这里只产出新节点。
+ * 处理三件事：
+ * 1. 软换行（text 里的 `\n`）→ `break` 节点（官方转成 `<br>`，聊天惯例）。
+ * 2. 行内/块级 `html` → `text`（聊天里显示字面量，与改版前一致）。
+ * 3. 引用式链接/图片取子节点、`definition` 丢弃（块级渲染拿不到跨块定义，
+ *    官方会输出 `[ref][1]` 字面量；改成取子节点更接近改版前的显示）。
+ */
+function prepareNodes(nodes: readonly { type: string }[]): MdastBlock[] {
+	const out: MdastBlock[] = [];
+	for (const raw of nodes) {
+		const node = raw as MdastBlock;
+		if (node.type === "html") {
+			out.push({ type: "text", value: node.value } as MdastBlock);
+			continue;
 		}
-	});
+		if (node.type === "definition") continue;
+		if (node.type === "linkReference") {
+			out.push(...prepareNodes(node.children));
+			continue;
+		}
+		if (node.type === "imageReference") continue;
+		if (node.type === "text") {
+			const parts = node.value.split("\n");
+			parts.forEach((part, index) => {
+				if (index > 0) out.push({ type: "break" } as MdastBlock);
+				if (part.length > 0) out.push({ type: "text", value: part } as MdastBlock);
+			});
+			continue;
+		}
+		if ("children" in node && Array.isArray(node.children)) {
+			out.push({ ...node, children: prepareNodes(node.children) } as MdastBlock);
+			continue;
+		}
+		out.push(node);
+	}
+	return out;
+}
+
+// —— hast 工具 ——
+
+/** 取 hast 元素里的纯文本（代码块源码）。 */
+function hastText(node: Element): string {
+	return node.children.map((child) => (child.type === "text" ? child.value : "")).join("");
+}
+
+/** pre 里第一个 code 子元素。 */
+function codeInPre(node: Element | undefined): Element | undefined {
+	return node?.children.find((child): child is Element => child.type === "element" && child.tagName === "code");
+}
+
+/** `mdast-util-to-hast` 在 `<br>` 后补了一个换行文本（HTML 排版用），这里去掉，免得多一个空格。 */
+function trimBreakPadding(node: HastNodes): void {
+	if (!("children" in node)) return;
+	const kids = node.children;
+	for (let index = 0; index < kids.length; index += 1) {
+		const child = kids[index];
+		if (child === undefined) continue;
+		if (child.type === "element" && child.tagName === "br") {
+			const next = kids[index + 1];
+			if (next !== undefined && next.type === "text" && next.value.startsWith("\n")) {
+				next.value = next.value.slice(1);
+				if (next.value.length === 0) kids.splice(index + 1, 1);
+			}
+		}
+		trimBreakPadding(child);
+	}
+}
+
+/** 围栏代码的 hast 文本带一个尾随换行（mdast 的 value 没有），去掉，复制内容才对。 */
+function stripTrailingNewline(value: string): string {
+	return value.endsWith("\n") ? value.slice(0, -1) : value;
+}
+
+function classNameOf(node: Element | undefined): string {
+	const value = node?.properties?.className;
+	if (Array.isArray(value)) return value.join(" ");
+	return typeof value === "string" ? value : "";
 }
 
 // —— 代码块（banner + 软换行切换 + 复制 + shiki 落定高亮） ——
 
-function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: boolean }): ReactNode {
+function CodeBlockView({
+	value,
+	lang,
+	streaming = false,
+}: {
+	value: string;
+	lang: string;
+	streaming?: boolean;
+}): ReactNode {
 	const [copied, setCopied] = useState(false);
 	const [wrapped, setWrapped] = useState(true);
 	const [html, setHtml] = useState<string | null>(null);
 	const [streamed, setStreamed] = useState<ReactNode | null>(null);
-	const lang = (node.meta ?? "").trim() || node.lang || "";
 	const session = useRef<StreamingHighlightSession | null>(null);
 	if (session.current === null) session.current = new StreamingHighlightSession();
 
@@ -156,7 +164,7 @@ function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: bo
 		// 流式中：走增量会话（行级缓存 + grammar 续接）；落定：整块高亮
 		if (streaming) {
 			let cancelled = false;
-			void highlightStreaming(node.value, lang, session.current!).then((node2) => {
+			void highlightStreaming(value, lang, session.current!).then((node2) => {
 				if (!cancelled) setStreamed(node2);
 			});
 			return () => {
@@ -166,7 +174,7 @@ function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: bo
 		session.current?.reset();
 		setStreamed(null);
 		let cancelled = false;
-		highlightCode(node.value, lang)
+		highlightCode(value, lang)
 			.then((out) => {
 				if (!cancelled) setHtml(extractCodeInner(out));
 			})
@@ -174,7 +182,7 @@ function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: bo
 		return () => {
 			cancelled = true;
 		};
-	}, [node.value, lang, streaming]);
+	}, [value, lang, streaming]);
 
 	return (
 		<div className="code-block">
@@ -196,7 +204,7 @@ function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: bo
 						className="code-tool"
 						title={copied ? "已复制" : "复制代码"}
 						onClick={() => {
-							void copyText(node.value)
+							void copyText(value)
 								.then(() => {
 									setCopied(true);
 									return new Promise((resolve) => setTimeout(resolve, 1500));
@@ -215,7 +223,7 @@ function CodeBlockView({ node, streaming = false }: { node: Code; streaming?: bo
 				) : html !== null ? (
 					<code dangerouslySetInnerHTML={{ __html: html }} />
 				) : (
-					<code>{node.value}</code>
+					<code>{value}</code>
 				)}
 			</pre>
 		</div>
@@ -228,97 +236,133 @@ function extractCodeInner(out: string): string {
 	return match?.[1] ?? "";
 }
 
-// —— 表格 ——
+// —— 需要定制的元素（其余交给官方默认转换） ——
 
-function alignStyle(align: string | null | undefined): React.CSSProperties | undefined {
-	if (align === "left") return { textAlign: "left" };
-	if (align === "center") return { textAlign: "center" };
-	if (align === "right") return { textAlign: "right" };
-	return undefined;
-}
-
-function TableView({ node }: { node: Table }): ReactNode {
-	const header = node.children[0];
-	const rows = node.children.slice(1);
-	return (
-		<div className="table-scroll table-fill">
-			<table>
-				{header !== undefined && (
-					<thead>
-						<tr>
-							{header.children.map((cell, index) => (
-								<th key={index} style={alignStyle(node.align?.[index])}>
-									{renderInline(cell.children, `h${index}-`)}
-								</th>
-							))}
-						</tr>
-					</thead>
-				)}
-				<tbody>
-					{rows.map((row: TableRow, rowIndex) => (
-						<tr key={rowIndex}>
-							{row.children.map((cell, index) => (
-								<td key={index} style={alignStyle(node.align?.[index])}>
-									{renderInline(cell.children, `r${rowIndex}c${index}-`)}
-								</td>
-							))}
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
-	);
-}
-
-// —— 列表（含 task list） ——
-
-function ListView({ node }: { node: List }): ReactNode {
-	const Tag = node.ordered ? "ol" : "ul";
-	return (
-		<Tag start={node.ordered ? (node.start ?? 1) : undefined}>
-			{node.children.map((item: ListItem, index) => (
-				<li key={index}>
-					{item.checked === true || item.checked === false ? (
-						<input type="checkbox" checked={item.checked} disabled readOnly aria-label={item.checked ? "已勾选" : "未勾选"} />
-					) : undefined}
-					{item.children.map((child, childIndex) => (
-						<BlockView key={childIndex} node={child} />
-					))}
-				</li>
-			))}
-		</Tag>
-	);
+function makeComponents(streaming: boolean): Partial<Components> {
+	return {
+		pre({ node }) {
+			const code = codeInPre(node);
+			if (node === undefined) return <pre />;
+			if (code === undefined) return <pre>{hastText(node)}</pre>;
+			const meta = (code.data as { meta?: string } | undefined)?.meta;
+			const lang = (meta ?? "").trim() || classNameOf(code).replace(/^language-/, "");
+			return <CodeBlockView value={stripTrailingNewline(hastText(code))} lang={lang} streaming={streaming} />;
+		},
+		code({ node, children }) {
+			// 块级代码在 pre 里另走 CodeBlockView；这里只剩行内代码。
+			if (classNameOf(node).startsWith("language-")) return <code>{children}</code>;
+			return <code className="inline-code">{children}</code>;
+		},
+		table({ children }) {
+			return (
+				<div className="table-scroll table-fill">
+					<table>{children}</table>
+				</div>
+			);
+		},
+		a({ node, children }) {
+			const href = safeHref(typeof node?.properties?.href === "string" ? node.properties.href : "");
+			if (href === undefined) return <span>{children}</span>;
+			return (
+				<a href={href} target="_blank" rel="noreferrer noopener">
+					<svg
+						viewBox="0 0 24 24"
+						width="12"
+						height="12"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="1.6"
+						strokeLinecap="round"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="9.5" />
+						<path d="M2.5 12h19M12 2.5c2.6 2.6 2.6 16.4 0 19M12 2.5c-2.6 2.6-2.6 16.4 0 19" />
+					</svg>
+					{children}
+				</a>
+			);
+		},
+		img({ node }) {
+			const src = typeof node?.properties?.src === "string" ? node.properties.src : "";
+			const alt = typeof node?.properties?.alt === "string" ? node.properties.alt : undefined;
+			// 本机绝对路径出图（截图、二维码）；其他一律降级为链接。
+			if (isLocalImagePath(src)) {
+				return (
+					<span className="md-img">
+						<LocalImage path={src} alt={alt} />
+					</span>
+				);
+			}
+			const href = safeHref(src);
+			if (href === undefined) return <span>{alt ?? src}</span>;
+			return (
+				<a href={href} target="_blank" rel="noreferrer noopener">
+					{alt !== undefined && alt.length > 0 ? alt : src}
+				</a>
+			);
+		},
+		input({ node }) {
+			const checked = node?.properties?.checked === true || node?.properties?.checked === "";
+			return (
+				<input
+					type="checkbox"
+					checked={checked}
+					disabled
+					readOnly
+					aria-label={checked ? "已勾选" : "未勾选"}
+				/>
+			);
+		},
+	};
 }
 
 // —— 块渲染 ——
 
-function BlockViewInner({ node, streaming }: { node: Root["children"][number]; streaming?: boolean }): ReactNode {
-	switch (node.type) {
-		case "paragraph":
-			return <p>{renderInline((node as Paragraph).children)}</p>;
-		case "heading": {
-			const heading = node as Heading;
-			const depth = Math.min(6, Math.max(1, heading.depth)) as 1 | 2 | 3 | 4 | 5 | 6;
-			const Tag = `h${depth}` as "h1";
-			return <Tag>{renderInline(heading.children)}</Tag>;
-		}
-		case "code":
-			return <CodeBlockView node={node as Code} streaming={streaming} />;
-		case "blockquote": {
-			const quote = node as Blockquote;
-			return <blockquote>{quote.children.map((child, index) => <BlockView key={index} node={child} />)}</blockquote>;
-		}
-		case "list":
-			return <ListView node={node as List} />;
-		case "table":
-			return <TableView node={node as Table} />;
-		case "thematicBreak":
-			return <hr />;
-		case "html":
-			return <p>{node.value}</p>;
-		default:
-			return <p>{renderInline((node as unknown as { children?: PhrasingContent[] }).children)}</p>;
+function renderBlock(node: MdastBlock, streaming: boolean): ReactNode {
+	const prepared = prepareNodes([node])[0];
+	// 顶层 definition 之类的块预处理后什么都不剩（没有可渲染内容）。
+	if (prepared === undefined) return null;
+	const hast = toHast(prepared);
+	trimBreakPadding(hast);
+	return toJsxRuntime(hast, {
+		Fragment,
+		jsx,
+		jsxs,
+		development: false,
+		passNode: true,
+		components: makeComponents(streaming),
+	});
+}
+
+/**
+ * 按 mdast 节点引用缓存转换结果。
+ *
+ * 为什么不全靠 `memo`：memo 只在父组件重渲时按 props 拦截，判定失败（streaming 切换、
+ * StrictMode 双调、父级强制更新）就会整块重转；冻结块的 node 引用本来就不变，
+ * WeakMap 让「同一节点只转一次」成为硬保证，弱引用也不拦 GC。
+ * streaming 分两个槽：同一节点可能在流式末尾与落定后各渲染一次。
+ */
+const blockCache = new WeakMap<MdastBlock, { plain?: ReactNode; streaming?: ReactNode }>();
+
+function renderBlockCached(node: MdastBlock, streaming: boolean): ReactNode {
+	let entry = blockCache.get(node);
+	if (entry === undefined) {
+		entry = {};
+		blockCache.set(node, entry);
 	}
+	const key = streaming ? "streaming" : "plain";
+	if (!(key in entry)) entry[key] = renderBlock(node, streaming);
+	return entry[key];
+}
+
+function BlockViewInner({
+	node,
+	streaming,
+}: {
+	node: MdastBlock;
+	streaming?: boolean;
+}): ReactNode {
+	return renderBlockCached(node, streaming === true);
 }
 
 const BlockView = memo(BlockViewInner);
@@ -330,7 +374,7 @@ export function MarkdownBlocks({
 	blocks,
 	streaming = false,
 }: {
-	blocks: readonly { node: Root["children"][number]; start: number }[];
+	blocks: readonly { node: MdastBlock; start: number }[];
 	/** 流式渲染：代码块走增量高亮会话（落定时自动切回整块高亮）。 */
 	streaming?: boolean;
 }): ReactNode {
