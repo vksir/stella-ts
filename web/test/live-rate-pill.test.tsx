@@ -2,7 +2,7 @@
  * 页脚实时速率那一格的 DOM 契约：`首字 0.8s · 42 tok/s`。
  *
  * 数字本身由 live-rate.test.ts 钉住，这里只看展示：首字/速率各自缺失时不留下空段，
- * data-* 带原始数值（E2E 用它断言区间），tooltip 说明速率是按字符估算的。
+ * data-* 带原始数值（E2E 用它断言区间），tooltip 只说读数的含义，不解释算法。
  */
 
 import { describe, expect, it } from "vitest";
@@ -22,9 +22,10 @@ describe("页脚实时速率", () => {
 		expect(markup).toContain('<span class="usage-live-rate">42 tok/s</span>');
 		expect(markup).toContain('data-first-token="850"');
 		expect(markup).toContain('data-tokens-per-second="42.4"');
-		// 估算与「不累计平均」都在 tooltip 里说清楚
-		expect(markup).toContain("按字符估算");
-		expect(markup).toContain("不累计平均");
+		// tooltip 只说两个读数是什么，不写按字符估算之类的实现细节
+		expect(markup).toContain("从发送到出现第一个字");
+		expect(markup).toContain("最近 2 秒的输出速度");
+		expect(markup).not.toContain("按字符估算");
 	});
 
 	it("刚出首字、速率还没到：只显示首字", () => {

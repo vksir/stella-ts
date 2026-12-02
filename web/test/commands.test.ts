@@ -102,16 +102,16 @@ describe("parseCommand：提交时拦截哪些输入", () => {
 
 describe("skillCommands：逐技能候选", () => {
 	const skills = [
-		{ name: "create-skill", description: "怎么加技能", disableModelInvocation: false },
+		{ name: "skill-manage", description: "怎么加技能", disableModelInvocation: false },
 		{ name: "hidden-one", description: "只手动", disableModelInvocation: true },
 	];
 
 	it("生成 /skill:<名字> 项，描述带「仅手动」标记", () => {
 		const list = skillCommands(skills);
-		expect(list.map((spec) => spec.name)).toEqual(["skill:create-skill", "skill:hidden-one"]);
+		expect(list.map((spec) => spec.name)).toEqual(["skill:skill-manage", "skill:hidden-one"]);
 		expect(list[0]?.description).toBe("怎么加技能");
 		expect(list[1]?.description).toBe("只手动（仅手动）");
-		expect(usageOf(list[0]!)).toBe("/skill:create-skill");
+		expect(usageOf(list[0]!)).toBe("/skill:skill-manage");
 		expect(list.every((spec) => spec.args === undefined)).toBe(true);
 	});
 
@@ -120,30 +120,30 @@ describe("skillCommands：逐技能候选", () => {
 		expect(matchCommands("", all).map((spec) => spec.name)).toEqual([
 			"compact",
 			"new",
-			"skill:create-skill",
+			"skill:skill-manage",
 			"skill:hidden-one",
 		]);
 		// 通用 `/skill` 已被逐技能项取代，不进菜单。
 		expect(all.some((spec) => spec.name === "skill")).toBe(false);
 	});
 
-	it("技能名片段能命中（/cre、/skill:cre）", () => {
+	it("技能名片段能命中（/man、/skill:skill）", () => {
 		const all = [...COMMANDS, ...skillCommands(skills)];
-		expect(matchCommands("cre", all).map((spec) => spec.name)).toEqual(["skill:create-skill"]);
-		expect(matchCommands("skill:cre", all).map((spec) => spec.name)).toEqual(["skill:create-skill"]);
+		expect(matchCommands("man", all).map((spec) => spec.name)).toEqual(["skill:skill-manage"]);
+		expect(matchCommands("skill:skill", all).map((spec) => spec.name)).toEqual(["skill:skill-manage"]);
 	});
 
 	it("/skill 片段列出全部技能（不含已隐藏的通用项）", () => {
 		const all = [...availableCommands({ busy: false }), ...skillCommands(skills)];
 		expect(matchCommands("skill", all).map((spec) => spec.name)).toEqual([
-			"skill:create-skill",
+			"skill:skill-manage",
 			"skill:hidden-one",
 		]);
 	});
 
 	it("补全出的 /skill:<名字> 仍被 parseCommand 认成 skill 指令", () => {
-		const parsed = parseCommand("/skill:create-skill 写一个周报技能");
+		const parsed = parseCommand("/skill:skill-manage 写一个周报技能");
 		expect(parsed?.spec.name).toBe("skill");
-		expect(parsed?.args).toBe("create-skill 写一个周报技能");
+		expect(parsed?.args).toBe("skill-manage 写一个周报技能");
 	});
 });

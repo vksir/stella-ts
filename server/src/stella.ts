@@ -35,6 +35,8 @@ import { StellaSkills, SkillsStore } from "./extensions/skills/index.js";
 import { StellaSettingsStore } from "./settings.js";
 import { StellaSubagent } from "./extensions/subagent.js";
 import { StellaWorkspace } from "./extensions/workspace.js";
+import { createManageExtension } from "./extensions/manage.js";
+import { McpRuntime } from "./mcp/index.js";
 import {
 	createModels,
 	discoverProviders,
@@ -59,6 +61,8 @@ export interface Stella {
 	readonly registry: Registry;
 	/** 技能目录与扫描结果（新会话按预设白名单取用）。 */
 	readonly skills: SkillsStore;
+	/** MCP：配置、连接池、工具与 OAuth。进程级单例，所有会话共享。 */
+	readonly mcp: McpRuntime;
 	/** faux 模式下的句柄：测试脚本用它固定模型回答。 */
 	readonly faux: ReturnType<typeof installFauxProvider> | undefined;
 	close(): Promise<void>;
@@ -132,6 +136,18 @@ export async function createStella(
 	registry.install(StellaSubagent); // 前台子代理
 	// 工作目录（`<cwd>`）装在最后：section 按扩展装载顺序渲染，与 pi 一致放在提示词末尾。
 	registry.install(StellaWorkspace);
+	// MCP 聚合扩展装在 `<cwd>` 之后：pi 的 `<mcp_servers>` 也排在 `<cwd>` 后面。
+	const mcp = new McpRuntime({
+		configPath: config.mcpPath,
+		authPath: config.mcpAuthPath,
+		logPath: config.mcpLogPath,
+		outputDir: config.mcpOutputDir,
+		rootDir: config.workspaceDir,
+		dataDir: config.dataDir,
+		env,
+	});
+	mcp.start(registry);
+	registry.install(createManageExtension(mcp, { publicUrl: () => config.publicUrl }));
 
 	const models: MutableModels = createModels();
 	let faux: ReturnType<typeof installFauxProvider> | undefined;
@@ -207,10 +223,13 @@ export async function createStella(
 		registry,
 		skills: skillsStore,
 		faux,
+		mcp,
 		close: async () => {
 			settingsStore.stop();
 			skillsStore.stop();
+			mcp.pause(); // 先停热加载，避免关闭过程中又连上新 server
 			await harness.close(BACKGROUND_CONTEXT);
+			await mcp.close();
 		},
 	};
 }

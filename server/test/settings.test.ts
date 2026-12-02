@@ -1,7 +1,7 @@
 /**
  * 运行配置：解析、合并、失败回退。热更新的 fs.watch 只做接线，实际重读逻辑直接测 reload()。
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -78,6 +78,15 @@ describe("运行配置解析", () => {
 		expect(DEFAULT_RUNTIME_CONFIG.presets[0]?.thinkingLevel).toBe("medium");
 		expect(resolveRuntimeConfig(undefined).presets[0]?.thinkingLevel).toBe("medium");
 	});
+
+	it("favoriteModels：trim、去重、丢弃不合 provider/modelId 形状的条目", () => {
+		expect(resolveRuntimeConfig(undefined).favoriteModels).toEqual([]);
+		const config = resolveRuntimeConfig({
+			favoriteModels: [" faux/faux-2 ", "faux/faux-1", "bad", "faux/", "/faux-1", "", 3, "faux/faux-2"],
+		});
+		expect(config.favoriteModels).toEqual(["faux/faux-2", "faux/faux-1"]);
+		expect(resolveRuntimeConfig({ favoriteModels: "nope" }).favoriteModels).toEqual([]);
+	});
 });
 
 describe("配置存储：读取与失败回退", () => {
@@ -113,6 +122,21 @@ describe("配置存储：读取与失败回退", () => {
 		await writeFile(path, JSON.stringify({ defaultMaxTurns: 11 }), "utf8");
 		expect(store.reload()).toBe(true);
 		expect(store.runtime.defaultMaxTurns).toBe(11);
+		store.stop();
+	});
+
+	it("updateFavoriteModels 写回 favoriteModels，保留文件里的其他字段", async () => {
+		await writeFile(path, JSON.stringify({ defaultMaxTurns: 9, favoriteModels: ["old/x"] }), "utf8");
+		const store = new StellaSettingsStore(path);
+		store.load();
+		expect(store.runtime.favoriteModels).toEqual(["old/x"]);
+
+		expect(store.updateFavoriteModels(["faux/faux-2", "faux/faux-1"])).toBe(true);
+		expect(store.runtime.favoriteModels).toEqual(["faux/faux-2", "faux/faux-1"]);
+
+		const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+		expect(raw.defaultMaxTurns).toBe(9);
+		expect(raw.favoriteModels).toEqual(["faux/faux-2", "faux/faux-1"]);
 		store.stop();
 	});
 });

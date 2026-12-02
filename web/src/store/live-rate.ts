@@ -11,7 +11,7 @@
  *
  * 流式期间拿不到 provider 的真实 token 数（usage 要等响应结束才完整），这里按字符估算：
  * ASCII 4 字符/token、CJK 1.5 字符/token，和主流分词器对中英混排的近似一致。因此展示的是
- * 估算速率，界面上用 tooltip 说明。
+ * 估算速率。
  */
 
 import type { ContentBlock, LiveDoc, LiveGeneration, ModelMessage } from "../api";

@@ -73,6 +73,7 @@ import {
 import { SseHttpError, type SseFrame, streamSse } from "../sse";
 import { newRequestId } from "../platform";
 import { NodeBus, Source } from "./node-bus";
+import { LEGACY_FAVORITES_KEY, readLegacyFavorites, sameFavorites } from "./model-favorites";
 import { Transcript } from "./transcript";
 import { LiveRateMeter, type LiveRate } from "./live-rate";
 
@@ -208,7 +209,6 @@ export interface AppSnapshot {
 
 const BUSY_ENTER_KEY = "stella-busy-enter";
 const PRESET_KEY = "stella-preset";
-const FAVORITES_KEY = "stella.model-favorites";
 /** 上次打开的会话（刷新/重新登录后回到它，而不是永远回到列表第一条）。 */
 const LAST_CONVERSATION_KEY = "stella-last-conversation";
 
@@ -226,18 +226,6 @@ function loadBusyEnter(): "queue" | "steer" {
 		return localStorage.getItem(BUSY_ENTER_KEY) === "steer" ? "steer" : "queue";
 	} catch {
 		return "queue";
-	}
-}
-
-function loadFavorites(): string[] {
-	try {
-		const raw = localStorage.getItem(FAVORITES_KEY);
-		if (raw === null) return [];
-		const parsed: unknown = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		return parsed.filter((item): item is string => typeof item === "string");
-	} catch {
-		return [];
 	}
 }
 
@@ -297,9 +285,7 @@ function callCard(
 		name,
 		summary: summarizeToolCall(name, args),
 		argsText:
-			call.argumentsError !== undefined
-				? `（模型给出的参数不是合法 JSON：${call.argumentsError}）`
-				: (JSON.stringify(args, null, 2) ?? ""),
+			call.argumentsError !== undefined ? "（模型给出的参数无法解析）" : (JSON.stringify(args, null, 2) ?? ""),
 		output: result === undefined ? (slot?.output ?? undefined) : resultText(result),
 		isError,
 		status,
@@ -365,7 +351,7 @@ export class AppStore {
 		context: null,
 		busyEnter: loadBusyEnter(),
 		modelCatalog: undefined,
-		favorites: loadFavorites(),
+		favorites: [],
 		busy: false,
 		heroEmpty: false,
 		blank: true,
@@ -403,6 +389,10 @@ export class AppStore {
 	 * 真正的权威值仍以 `loadSettings` 的响应为准（其它标签页改了目录也能纠正）。
 	 */
 	private readonly settingsCache = new Map<number, WorkspaceSettings>();
+	/** 收藏写入的串行链：连续点星时合并成一次保存，最后一次状态为准。 */
+	private favoritesWrite: Promise<void> = Promise.resolve();
+	/** 最近一次服务端确认的收藏（写入失败时回滚用）。 */
+	private lastSavedFavorites: readonly string[] = [];
 	/** 最近一次拿到的用量文档：切换会话的窗口里继续显示，页脚整行不消失。 */
 	private lastUsage: UsageDoc | undefined;
 	private contextKey = "";
@@ -1590,7 +1580,7 @@ export class AppStore {
 			this.showToast(result.error);
 			return;
 		}
-		this.showToast("已提交压缩，摘要将在下一个轮次边界落位");
+		this.showToast("已提交上下文压缩。");
 	}
 
 	async stopRun(): Promise<void> {
@@ -1722,12 +1712,46 @@ export class AppStore {
 
 	async loadModelCatalog(): Promise<void> {
 		const catalog = await fetchJson<ModelCatalog>("/api/models");
-		this.patchApp({ modelCatalog: catalog });
+		const favorites = await this.migrateLegacyFavorites(catalog.favorites ?? []);
+		this.lastSavedFavorites = favorites;
+		this.patchApp({ modelCatalog: catalog, favorites });
 		if (catalog.defaultModelFallback !== undefined) {
 			const fallback = catalog.defaultModelFallback;
-			this.showToast(
-				`配置的默认模型 ${fallback.from} 不可用（provider 未装），已改用 ${this.displayNameOf(fallback.to)}。`,
-			);
+			this.showToast(`默认模型 ${fallback.from} 不可用，已改用 ${this.displayNameOf(fallback.to)}。`);
+		}
+	}
+
+	/**
+	 * 旧版收藏存在浏览器里：升级后首次拉到模型目录时搬到服务端一次。
+	 * 服务端已有收藏则忽略旧值（另一个浏览器可能已经迁移过）；成功/无需迁移都删掉旧键。
+	 * 写入失败时保留旧键，下次启动重试。
+	 */
+	private async migrateLegacyFavorites(serverFavorites: readonly string[]): Promise<readonly string[]> {
+		let legacy: string[] = [];
+		try {
+			legacy = readLegacyFavorites(() => localStorage.getItem(LEGACY_FAVORITES_KEY));
+		} catch {
+			return serverFavorites;
+		}
+		if (serverFavorites.length > 0 || legacy.length === 0) {
+			this.clearLegacyFavorites();
+			return serverFavorites;
+		}
+		try {
+			const result = await putJson<{ favorites: string[] }>("/api/models/favorites", { favorites: legacy });
+			this.clearLegacyFavorites();
+			return result.favorites;
+		} catch {
+			// 不阻塞模型目录加载；下次启动再试。
+			return serverFavorites;
+		}
+	}
+
+	private clearLegacyFavorites(): void {
+		try {
+			localStorage.removeItem(LEGACY_FAVORITES_KEY);
+		} catch {
+			/* 隐私模式等场景失败也不影响使用 */
 		}
 	}
 
@@ -1787,20 +1811,35 @@ export class AppStore {
 		}
 	}
 
-	/** 收藏 / 取消收藏任意模型（模型下拉每行右侧的星）。 */
+	/** 收藏 / 取消收藏任意模型（模型下拉每行右侧的星）；写入服务端，跨浏览器生效。 */
 	toggleFavoriteOf(key: string): void {
 		const favorites = this.app.get().favorites;
 		const wasFavorite = favorites.includes(key);
 		const next = wasFavorite ? favorites.filter((item) => item !== key) : [...favorites, key];
-		try {
-			localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
-		} catch {
-			/* 仅本次生效 */
-		}
 		this.patchApp({ favorites: next });
+		this.saveFavorites();
 		const info = this.app.get().modelCatalog?.models.find((item) => modelKey(item) === key);
 		const name = info === undefined ? key : `${info.name}（${info.providerName}）`;
 		this.showToast(wasFavorite ? `已取消收藏 ${name}` : `已收藏 ${name}，排在列表最前`);
+	}
+
+	/** 串行保存收藏：每步发送当前快照，连续点击自然合并；失败回滚到上次服务端确认值。 */
+	private saveFavorites(): void {
+		this.favoritesWrite = this.favoritesWrite.then(async () => {
+			const desired = this.app.get().favorites;
+			if (sameFavorites(desired, this.lastSavedFavorites)) return;
+			try {
+				const result = await putJson<{ favorites: string[] }>("/api/models/favorites", { favorites: desired });
+				this.lastSavedFavorites = result.favorites;
+			} catch (error) {
+				// 失败后若用户又改了收藏（队列里还有更晚的一步），保留新状态交给它重试；
+				// 否则回滚到上次服务端确认值。
+				if (sameFavorites(this.app.get().favorites, desired)) {
+					this.patchApp({ favorites: this.lastSavedFavorites });
+				}
+				this.showError(error);
+			}
+		});
 	}
 
 	// —— 工作目录 ——

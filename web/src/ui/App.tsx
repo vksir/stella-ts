@@ -42,6 +42,7 @@ import { DetailsRail } from "./DetailsRail";
 import { LoginGate } from "./LoginGate";
 import { SettingsMenu } from "./SettingsMenu";
 import { SkillsPanel } from "./SkillsPanel";
+import { McpPanel } from "./McpPanel";
 import { useApp, useMedia } from "./hooks";
 import { displayBaseName, relativeTime, timeOf } from "./format";
 import { initialOf, presetOf } from "./preset";
@@ -212,9 +213,11 @@ interface SidebarState {
 const Sidebar = memo(function Sidebar({
 	state,
 	onOpenSkills,
+	onOpenMcp,
 }: {
 	state: SidebarState;
 	onOpenSkills: () => void;
+	onOpenMcp: () => void;
 }): ReactNode {
 	const app = useApp();
 	const [query, setQuery] = useState("");
@@ -374,6 +377,12 @@ const Sidebar = memo(function Sidebar({
 								<SkillIcon />
 							</span>
 							<span className="panel-title">技能</span>
+						</button>
+						<button id="mcp-open" className="panel-row" type="button" onClick={onOpenMcp}>
+							<span className="panel-glyph">
+								<SkillIcon />
+							</span>
+							<span className="panel-title">MCP</span>
 						</button>
 					</nav>
 
@@ -825,6 +834,7 @@ function Shell(): ReactNode {
 	const [collapsed, setCollapsed] = useState(initialCollapsed);
 	const [animating, setAnimating] = useState(false);
 	const [skillsOpen, setSkillsOpen] = useState(false);
+	const [mcpOpen, setMcpOpen] = useState(false);
 	const [detailsOpen, setDetailsOpen] = useState(false);
 	const animatingTimer = useRef<number | undefined>(undefined);
 
@@ -910,7 +920,7 @@ function Shell(): ReactNode {
 			data-details-drawer={wide ? undefined : ""}
 		>
 			<div className="grain" aria-hidden="true" />
-			<Sidebar state={sidebar} onOpenSkills={() => setSkillsOpen(true)} />
+			<Sidebar state={sidebar} onOpenSkills={() => setSkillsOpen(true)} onOpenMcp={() => setMcpOpen(true)} />
 			<ConversationView sidebar={sidebar} details={details} />
 			{details.open && <DetailsRail onClose={details.close} />}
 			<button
@@ -923,6 +933,7 @@ function Shell(): ReactNode {
 					if (!wide) setDetailsOpen(false);
 				}}
 			/>
+			{mcpOpen && <McpPanel onClose={() => setMcpOpen(false)} />}
 			{skillsOpen && (
 				<SkillsPanel
 					presets={app.presets}

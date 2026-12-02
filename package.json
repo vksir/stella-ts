@@ -29,11 +29,13 @@
 		"test:e2e": "node web/e2e/thinking.e2e.mjs",
 		"test:e2e:context": "node web/e2e/context.e2e.mjs",
 		"test:e2e:fork": "node web/e2e/fork.e2e.mjs",
+		"test:e2e:mcp": "node web/e2e/mcp.e2e.mjs",
 		"test:e2e:mobile": "node web/e2e/mobile.e2e.mjs",
 		"test:e2e:rate": "node web/e2e/rate.e2e.mjs",
 		"test:e2e:status": "node web/e2e/session-status.e2e.mjs",
 		"test:e2e:switch": "node web/e2e/session-switch.e2e.mjs",
-		"test:e2e:thinking-level": "node web/e2e/thinking-level.e2e.mjs"
+		"test:e2e:thinking-level": "node web/e2e/thinking-level.e2e.mjs",
+		"test:e2e:favorites": "node web/e2e/model-favorites.e2e.mjs"
 	},
 	"devDependencies": {
 		"concurrently": "^9.1.0"

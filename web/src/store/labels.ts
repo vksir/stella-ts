@@ -62,7 +62,7 @@ export function skillFromToolCall(name: string, args: Readonly<Record<string, un
 	return /[\\/]skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i.exec(path)?.[1];
 }
 
-/** 失败卡片文案：中文原因 + 可选底层错误。 */
+/** 失败卡片文案：中文原因 + 可选错误详情。 */
 export function failureCardText(reason: string | undefined, detail: string | undefined): string {
 	let base: string;
 	switch (reason) {
@@ -93,7 +93,7 @@ export function failureCardText(reason: string | undefined, detail: string | und
 		default:
 			base = `本次回答失败（原因：${reason ?? "未知"}）`;
 	}
-	const tail = detail !== undefined && detail.trim().length > 0 ? `，底层错误：${detail}` : "。";
+	const tail = detail !== undefined && detail.trim().length > 0 ? `，错误详情：${detail}` : "。";
 	return base + tail;
 }
 

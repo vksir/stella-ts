@@ -178,6 +178,7 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
 | `STELLA_ATTRIBUTION_URL` | 模型请求 attribution 的 url（OpenRouter 排行分组），缺省 `http://localhost` |
 | `STELLA_FAUX` | `1` 时 faux provider + 内存存储（免 key 体验/测试） |
 | `STELLA_FAUX_RATE` | faux 模式下的流式速率（tokens/s），用于观察排队/停止；不配则瞬时完成 |
+| `STELLA_PUBLIC_URL` | 对外根地址（如 `https://stella.example.com`）。MCP 的 OAuth 回调需要它；没配时只允许回环部署按请求头拼回调地址，非回环部署的登录会被拒绝（ADR-0026） |
 | `STELLA_ENTRY_WINDOW` | SSE view 携带的最近条目数，默认 200（范围 4–400）。调小便于在短会话上验证「加载更早」与断线补页，调大用于长会话压测 |
 | `STELLA_ORIGIN` | 仅 Vite dev 使用：`/api` 代理目标，默认 `http://localhost:5810`（例如给沙箱实例换端口） |
 
@@ -192,6 +193,7 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
 {
   "defaultPreset": "standard",
   "defaultMaxTurns": 128,
+  "favoriteModels": ["deepseek/deepseek-chat"],
   "settings": { "stream": { "timeoutMs": 120000 } },
   "presets": [
     { "id": "standard", "name": "标准", "extensions": null, "skills": null, "tools": null, "maxTurns": 128 },
@@ -199,6 +201,11 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
   ]
 }
 ```
+
+`favoriteModels` 是模型收藏（`provider/modelId`，按收藏顺序）：模型列表把它排在最前。
+收藏与浏览器无关，模型下拉的星标点一下就写回这个字段（`PUT /api/models/favorites`），
+换浏览器或客户端仍然一致；它不限制哪些模型可用。升级前存在浏览器 `localStorage` 里的收藏，
+会在首次加载时自动迁移到服务端一次。
 
 ### 预设的三个轴：`extensions`、`skills` 与 `tools`
 
@@ -231,7 +238,7 @@ Stella 没有用户系统，只有一把锁：**登录密钥**（`STELLA_TOKEN`�
 **技能名必须唯一**：内置在前、用户在后，重名时保留先扫到的那份，另一份跳过并记进扫描诊断，
 创建会话时控制台再警告一次（清单定格的时刻）。想改行为就换个名字，不要靠覆盖。
 
-格式与 pi / Claude Code 的 Agent Skills 规范一致，自带的内置技能 `create-skill` 就是一份写法指南
+格式与 pi / Claude Code 的 Agent Skills 规范一致，自带的内置技能 `skill-manage` 就是一份写法指南
 （模型会在用户要加技能时读到它）。另一个内置技能是 `bilibili`：读 B 站视频字幕，字幕要登录态时
 用自带的 `scripts/bili_login.py` 扫码——二维码落成图片后由网页自己取字节显示（`start` 先出图、
 `wait` 再轮询），本地与远程访问都能扫；脚本不弹任何窗口（服务器可能是无桌面的 Linux），也从不把
@@ -350,7 +357,8 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
 - **预设**：创建会话时从侧栏选择（配置文件可新增），能力解析进 `pi.agent` 后显示为 composer 的只读 chip。
 - **上下文/花费**：composer 的上下文环与右侧详情栏都显示占用（优先 provider usage，缺失时启发式估算），点开看系统/工具/消息分解与累计 token/成本。
 - **工具**：`read`/`write`/`edit`/`bash`（read 带图片处理器）、`codemode`（QuickJS 沙箱，脚本调用工具）、`subagent`（前台子代理，子会话拥有独立上下文）；经 `NodeExecutionEnv` 在会话工作目录直接执行（服务端执行、无沙箱，见 ADR）。`StellaGuard` 只拦毁灭性命令，能力边界由预设负责。新会话工作目录缺省为默认工作区 `data/workspace`。
-- **技能**：两个目录合并扫描——内置 `skills/`（随代码发布，自带 `create-skill`、`bilibili`、`self-deploy`）与用户 `data/skills/`；name/description 被渲染进系统提示，正文由模型 `read` 按需读取；重名不允许（保留先扫到的，创建会话时警告）；清单在创建会话时定格进会话文档，目录变化只影响新会话（ADR-0005、ADR-0008）。
+- **MCP**：`data/mcp.json`（`mcpServers` 形状，与其它客户端通用）里配置的服务由常驻进程连接，**一台一份、所有会话共享**；工具注册为 `mcp__<server>__<tool>`，`callers: ["tools"]`，只在 `codemode` 脚本里可达，系统提示词末尾的 `<mcp_servers>` 段只列命名空间与一句简介；改文件即热加载，`manage` 工具做诊断与 OAuth 登录，OAuth 回调走 `/api/mcp/oauth/callback`（ADR-0026）。
+- **技能**：两个目录合并扫描——内置 `skills/`（随代码发布，自带 `skill-manage`、`mcp-manage`、`bilibili`、`self-deploy`）与用户 `data/skills/`；name/description 被渲染进系统提示，正文由模型 `read` 按需读取；重名不允许（保留先扫到的，创建会话时警告）；清单在创建会话时定格进会话文档，目录变化只影响新会话（ADR-0005、ADR-0008）。
 - **人设**：英语 section（万用日常型助手、回复跟随用户语言），不偏向编程。
 - **持久化**：`data/stella.sqlite`（`node:sqlite`）；重启后 `harness.resume()` 续跑未完成的运行。
 - **前端渲染内核**（参考 DeepSeek Harness，见 ADR-0003）：React 18 + 自研 store（`useSyncExternalStore`，不引状态管理库/组件库/Tailwind）。

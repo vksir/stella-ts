@@ -15,7 +15,7 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/api.js";
@@ -38,6 +38,7 @@ interface ModelInfo extends ModelRefPayload {
 interface ModelsResponse {
 	readonly models: readonly ModelInfo[];
 	readonly defaultModel: ModelRefPayload;
+	readonly favorites: readonly string[];
 	readonly defaultModelFallback?: { readonly from: string; readonly to: ModelRefPayload };
 }
 
@@ -194,6 +195,7 @@ describe("模型列表 + 切换 + 默认模型回落", () => {
 		expect(catalog.models[0]).toMatchObject({ providerName: "faux", name: "Faux One" });
 		// 新会话创建时服务端写入默认模型：selected 标记与 settings 一致
 		expect(catalog.defaultModel).toEqual({ provider: "faux", modelId: "faux-1" });
+		expect(catalog.favorites).toEqual([]);
 		expect(catalog.models.find((m) => m.selected)).toMatchObject({ modelId: "faux-1" });
 		const settings = await getSettings(app, id);
 		expect(settings.model).toEqual({ provider: "faux", modelId: "faux-1" });
@@ -201,6 +203,46 @@ describe("模型列表 + 切换 + 默认模型回落", () => {
 		// 不带会话查询：无 selected 标记
 		const plain = await getModels(app);
 		expect(plain.models.every((m) => m.selected === undefined)).toBe(true);
+	});
+
+	it("收藏模型：写回 stella.config.json，GET 返回且重读配置后仍在；非法请求 400", async () => {
+		const app = createApp(stella);
+		expect((await getModels(app)).favorites).toEqual([]);
+
+		const put = await app.request("/api/models/favorites", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ favorites: ["faux/faux-2", "faux/faux-1", "faux/faux-2"] }),
+		});
+		expect(put.status).toBe(200);
+		expect(await put.json()).toEqual({ favorites: ["faux/faux-2", "faux/faux-1"] });
+		expect((await getModels(app)).favorites).toEqual(["faux/faux-2", "faux/faux-1"]);
+
+		// 落在运行配置文件里，而不是浏览器/进程内存：重读配置（同重启）仍然生效。
+		const raw = JSON.parse(await readFile(stella.config.configPath, "utf8")) as { favoriteModels?: unknown };
+		expect(raw.favoriteModels).toEqual(["faux/faux-2", "faux/faux-1"]);
+		expect(stella.settings.reload()).toBe(true);
+		expect((await getModels(app)).favorites).toEqual(["faux/faux-2", "faux/faux-1"]);
+
+		// 非法请求不改动已保存的收藏。
+		for (const body of [{}, { favorites: "faux/faux-1" }, { favorites: ["no-slash"] }, { favorites: ["faux/"] }, { favorites: [1] }]) {
+			const invalid = await app.request("/api/models/favorites", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			expect(invalid.status).toBe(400);
+		}
+		expect((await getModels(app)).favorites).toEqual(["faux/faux-2", "faux/faux-1"]);
+
+		// 清空也合法。
+		const cleared = await app.request("/api/models/favorites", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ favorites: [] }),
+		});
+		expect(cleared.status).toBe(200);
+		expect((await getModels(app)).favorites).toEqual([]);
 	});
 
 	it("纯函数级：discoverProviders 只装配了 key 的 provider，目录随之只含它", () => {

@@ -58,6 +58,13 @@ async function main(): Promise<void> {
 						"请把反代地址或网段加进该变量。",
 				);
 			}
+			// MCP 的 OAuth 回调地址要绝对 URL；非回环部署时不能信任 Host 头，只能靠这个变量。
+			if (config.publicUrl === undefined) {
+				console.warn(
+					"[stella] 未设置 STELLA_PUBLIC_URL：MCP 的 OAuth 登录拼不出回调地址" +
+						"（manage 的 mcp_login 与面板登录都会报错），其余功能不受影响。",
+				);
+			}
 		}
 		if (config.faux) {
 			console.log(

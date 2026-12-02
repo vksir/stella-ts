@@ -36,7 +36,11 @@
  *   model / thinkingLevel 是会话当前值（新会话创建时用服务端默认模型与预设初值）。
  * - GET /api/models：可用模型目录——只含已装 provider 的聊天模型（provider/显示名/modelId），
  *   按装载顺序分组排序；带 ?conversationId= 时给当前会话选中的模型加 selected 标记；
- *   附 defaultModel 与配置的默认模型不可用时的回落信息（defaultModelFallback，前端提示用）。
+ *   附 defaultModel、配置的默认模型不可用时的回落信息（defaultModelFallback，前端提示用），
+ *   以及收藏的模型 favorites（服务端运行配置，跨浏览器生效）。
+ * - PUT /api/models/favorites：整体替换收藏列表，写回 `stella.config.json` 的 favoriteModels；
+ *   只校验 key 形状（provider/modelId）与去重，不要求模型此刻在目录里（服务端临时缺 key
+ *   不应清掉收藏）。返回保存后的列表。
  * - PUT /api/conversations/:id/model：会话内切换模型，configure({ model }) 写入 pi.agent，
  *   立即生效于下一次生成（README：请求固定的只有发起时 resolve 的 model/prompt/tools）；
  *   provider 未装或 modelId 不在目录时 400 拒绝（generation 对未知模型只会 model_error，提前拦截给中文提示）。
@@ -116,6 +120,7 @@ import {
 	loginKeyMatches,
 	verifyToken,
 } from "./auth.js";
+import { loadConfig, isLoopbackHost } from "./config.js";
 import { resolvePresetAgent, presetSummaries } from "./presets.js";
 import { buildModelCatalog } from "./providers.js";
 import { androidApkStream, readAndroidRelease, readAppVersion } from "./releases.js";
@@ -253,6 +258,37 @@ export function createApp(stella: Stella): Hono {
 		},
 	);
 
+	// —— MCP OAuth 回调：浏览器跳转，带不了 Bearer，必须在鉴权中间件之前注册 ——
+	//
+	// 安全性靠 `state`：一次性、十分钟过期、只对发起它的 server 有效（见 mcp/oauth.ts）。
+	// HTTPS 闸门仍在它之前，所以明文请求同样进不来。
+	app.get("/api/mcp/oauth/callback", async (c) => {
+		const state = c.req.query("state") ?? "";
+		const code = c.req.query("code") ?? "";
+		const error = c.req.query("error") ?? "";
+		const page = (title: string, text: string): string =>
+			`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title>` +
+			`<style>body{font-family:system-ui,sans-serif;margin:15vh auto;max-width:32rem;line-height:1.6;padding:0 1.5rem;color:#222}` +
+			`h1{font-size:1.25rem}</style></head><body><h1>${title}</h1><p>${text}</p></body></html>`;
+		if (error.length > 0) {
+			return c.html(page("登录未完成", `授权服务器返回：${error}`), 400);
+		}
+		if (state.length === 0 || code.length === 0) {
+			return c.html(page("登录未完成", "回调缺少 code 或 state。"), 400);
+		}
+		try {
+			const name = await stella.mcp.completeLogin(state, {
+				code,
+				state,
+				...(c.req.query("iss") === undefined ? {} : { iss: c.req.query("iss") as string }),
+			});
+			return c.html(page("已登录", `${name} 已登录，可以关闭此页面。`));
+		} catch (failure) {
+			const message = failure instanceof Error ? failure.message : String(failure);
+			return c.html(page("登录失败", message), 400);
+		}
+	});
+
 	// 中间件必须在其余 /api/* 路由之前注册（Hono 的 use 只作用于此后的处理器）。
 	// /api/health 在中间件内部放行（探针不该要凭据）。SSE 不需要特例：
 	// 实时通道用 fetch 读流，`Authorization` 头能正常带上。
@@ -319,6 +355,7 @@ export function createApp(stella: Stella): Hono {
 		return c.json({
 			models,
 			defaultModel: { provider: stella.defaultModel.provider, modelId: stella.defaultModel.modelId },
+			favorites: stella.settings.runtime.favoriteModels,
 			...(fallback !== undefined
 				? {
 						defaultModelFallback: {
@@ -328,6 +365,24 @@ export function createApp(stella: Stella): Hono {
 					}
 				: {}),
 		});
+	});
+
+	// 收藏整体替换（模型下拉的星标）：写回运行配置，换浏览器/客户端仍然生效。
+	app.put("/api/models/favorites", async (c) => {
+		let body: unknown;
+		try {
+			body = await c.req.json();
+		} catch {
+			return c.json({ error: "请求体应为 JSON" }, 400);
+		}
+		const favorites = readModelKeys(body, "favorites");
+		if (favorites === undefined) {
+			return c.json({ error: "favorites 应为模型 key（provider/modelId）数组" }, 400);
+		}
+		if (!stella.settings.updateFavoriteModels(favorites)) {
+			return c.json({ error: `写入配置文件失败：${stella.settings.path}` }, 500);
+		}
+		return c.json({ favorites });
 	});
 
 	// —— 预设：内置 + 配置文件，按名字引用扩展/工具；创建会话时解析 ——
@@ -352,6 +407,66 @@ export function createApp(stella: Stella): Hono {
 			skills: stella.skills.skills,
 			diagnostics: stella.skills.diagnostics,
 		});
+	});
+
+	// —— MCP：状态、启用开关、OAuth 登录 ——
+
+	app.get("/api/mcp", (c) =>
+		c.json({
+			configPath: stella.mcp.configPath,
+			logPath: stella.mcp.logPath,
+			servers: stella.mcp.list(),
+			issues: stella.mcp.config.issues,
+		}),
+	);
+
+	/**
+	 * OAuth 回调地址：优先 `STELLA_PUBLIC_URL`。没配时只允许回环部署按请求头拼——
+	 * 非回环部署的 Host 头可能是任意主机名，把它写进 redirect_uri 等于让授权码寄给攻击者。
+	 */
+	const redirectUrl = (c: { req: { header: (name: string) => string | undefined } }): string | undefined => {
+		if (stella.config.publicUrl !== undefined) return `${stella.config.publicUrl}/api/mcp/oauth/callback`;
+		if (!isLoopbackHost(stella.config.host)) return undefined;
+		const host = c.req.header("host");
+		if (host === undefined || host.length === 0) return undefined;
+		const proto = connectionProto(c as never, stella.config.trustedProxies);
+		return `${proto === "https" ? "https" : "http"}://${host}/api/mcp/oauth/callback`;
+	};
+
+	app.post("/api/mcp/:name/login", async (c) => {
+		const name = c.req.param("name");
+		const url = redirectUrl(c);
+		if (url === undefined) {
+			return c.json({ error: "未配置 STELLA_PUBLIC_URL，无法拼出 OAuth 回调地址" }, 409);
+		}
+		try {
+			const result = await stella.mcp.login(name, url);
+			return c.json(result);
+		} catch (error) {
+			return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+		}
+	});
+
+	app.post("/api/mcp/:name/logout", (c) => {
+		const name = c.req.param("name");
+		const removed = stella.mcp.logout(name);
+		return c.json({ ok: true, removed });
+	});
+
+	app.put("/api/mcp/:name", async (c) => {
+		const name = c.req.param("name");
+		let body: unknown;
+		try {
+			body = await c.req.json();
+		} catch {
+			return c.json({ error: "请求体应为 JSON" }, 400);
+		}
+		const enabled = (body as { enabled?: unknown } | undefined)?.enabled;
+		if (typeof enabled !== "boolean") return c.json({ error: "enabled 应为布尔值" }, 400);
+		if (!stella.mcp.setEnabled(name, enabled)) {
+			return c.json({ error: `写入 ${stella.mcp.configPath} 失败` }, 500);
+		}
+		return c.json({ ok: true, enabled });
 	});
 
 	// 写回 data/stella.config.json 的预设；null = 全部技能，[] = 全禁，数组 = 白名单。
@@ -852,7 +967,7 @@ export function createApp(stella: Stella): Hono {
 		} as const;
 		try {
 			const submissionId = await conversation.commit(async (tx) => {
-				const id = await conversation.submit(tx, draft);
+				const id = await conversation.admit(tx, draft);
 				const meta = await tx.doc(ConversationMeta, conversation.id);
 				if (meta.title === null) {
 					// 空白会话的第一条消息：技能目录可能在空白创建后变过（例如新增 bilibili）。
@@ -1290,6 +1405,25 @@ function readOptionalStringArray(body: unknown, key: string): readonly string[] 
 		names.push(item.trim());
 	}
 	return names;
+}
+
+/** 模型 key 数组（provider/modelId）：任一条目形状非法时整个请求判为非法；结果去重。 */
+function readModelKeys(body: unknown, key: string): readonly string[] | undefined {
+	if (typeof body !== "object" || body === null) return undefined;
+	const value = (body as Record<string, unknown>)[key];
+	if (!Array.isArray(value)) return undefined;
+	const keys: string[] = [];
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item !== "string") return undefined;
+		const modelKey = item.trim();
+		const slash = modelKey.indexOf("/");
+		if (slash <= 0 || slash === modelKey.length - 1) return undefined;
+		if (seen.has(modelKey)) continue;
+		seen.add(modelKey);
+		keys.push(modelKey);
+	}
+	return keys;
 }
 
 /** 可选字符串字段：缺失返回 undefined，非法（不是字符串/空串）返回 null。 */

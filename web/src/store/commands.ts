@@ -14,7 +14,7 @@ export interface CommandSpec {
 	readonly description: string;
 	/** 只在运行中可用（没有运行时不进菜单）。 */
 	readonly busyOnly?: boolean;
-	/** 额外匹配文本（逐技能项的技能名）：敲 `/cre` 也能命中 `/skill:create-skill`。 */
+	/** 额外匹配文本（逐技能项的技能名）：敲 `/man` 也能命中 `/skill:skill-manage`。 */
 	readonly search?: string;
 	/**
 	 * 不进菜单：提交时仍被 `parseCommand` 认成指令。
@@ -26,7 +26,7 @@ export interface CommandSpec {
 export const COMMANDS: readonly CommandSpec[] = [
 	{
 		name: "compact",
-		description: "压缩上下文：把较早消息摘要掉，腾出窗口",
+		description: "压缩上下文，腾出空间",
 	},
 	{
 		name: "new",
@@ -40,7 +40,7 @@ export const COMMANDS: readonly CommandSpec[] = [
 	{
 		// 菜单里由逐技能项（`/skill:<名字>`）取代；`/skill 名字` 仍可手敲。
 		name: "skill",
-		description: "加载一个技能：把它的正文连同要求发给模型",
+		description: "加载一个技能",
 		hidden: true,
 	},
 ];
@@ -58,7 +58,7 @@ export interface SkillOption {
 }
 
 /**
- * 逐技能的候选：`/skill:create-skill`。
+ * 逐技能的候选：`/skill:skill-manage`。
  *
  * 块状技能（`disable-model-invocation: true`）也列——菜单本来就是手动加载的入口，
  * 描述后标一笔「仅手动」，与系统提示里的可见性对齐。

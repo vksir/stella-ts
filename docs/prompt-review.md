@@ -4,7 +4,7 @@
 
 凡是改动 **`server/src/prompt/` 里的模型可见文案**（任何字符串），动手改代码之前，必须先按本文件出一版前后对比给人审。审过了再改。
 
-**例外：技能正文不属提示词，本文件不管。** `skills/*/SKILL.md` 与 `data/skills/*/SKILL.md` 的正文不出前后对比、不需要审核，**语言也不限（中文可以）**：技能是内容，写法由 `create-skill` 指南约束，改动随技能目录走。本文件只管 `server/src/prompt/` 里的提示词。
+**例外：技能正文不属提示词，本文件不管。** `skills/*/SKILL.md` 与 `data/skills/*/SKILL.md` 的正文不出前后对比、不需要审核，**语言也不限（中文可以）**：技能是内容，写法由 `skill-manage` 指南约束，改动随技能目录走。本文件只管 `server/src/prompt/` 里的提示词。
 
 规则来源见 `server/src/prompt/README.md`（放哪里、写什么）；本文只管**怎么呈现给人审**。
 

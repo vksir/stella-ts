@@ -132,7 +132,7 @@ function NodeView({ node }: { node: FlowNode }): ReactNode {
 		case "gap":
 			return (
 				<div className="load-earlier">
-					<button type="button" title="断线期间的消息未到达，点击补齐" onClick={() => void store.fillGap(node.after, node.upTo)}>
+					<button type="button" title="补齐缺失的消息" onClick={() => void store.fillGap(node.after, node.upTo)}>
 						加载缺失的消息
 					</button>
 				</div>
@@ -471,7 +471,7 @@ function ErrorCard({ reason, detail }: { reason: string; detail: string | undefi
 				type="button"
 				className="error-retry"
 				disabled={retrying}
-				title="让模型接着回答停住的上下文，不重复用户消息"
+				title="继续上一次未完成的回答"
 				onClick={() => {
 					setRetrying(true);
 					void store.retryContinue().finally(() => setRetrying(false));

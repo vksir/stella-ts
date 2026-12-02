@@ -1126,3 +1126,12 @@ html[data-theme="dark"] .select {
 	box-shadow: var(--shadow-lg);
 	animation: toastIn 0.2s var(--ease);
 }
+
+/* MCP 面板：一行里放状态与动作按钮。 */
+.mcp-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+	flex-shrink: 0;
+}

@@ -57,7 +57,7 @@ export function ContextView({ theme, context, prompt, model, onRefresh }: Props)
 						<Breakdown label="消息" value={context.breakdown.messages} styles={styles} />
 					</View>
 				)}
-				{context?.estimated === true ? <Text style={styles.note}>按字符估算（最近一次请求没有用量）</Text> : null}
+				{context?.estimated === true ? <Text style={styles.note}>估算值（最近一次请求没有用量）</Text> : null}
 			</View>
 
 			<View style={styles.card}>

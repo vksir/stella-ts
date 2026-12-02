@@ -8,6 +8,7 @@ import {
 	type ConversationPrompt,
 	type ConversationSkill,
 	type DirectoryListing,
+	type McpStatusResponse,
 	type RunningConversationList,
 	type SkillsResponse,
 } from "@stella/protocol";
@@ -33,7 +34,7 @@ export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> 
 	if (response.status === 401) notifyUnauthorized();
 	if (!response.ok) {
 		const body = (await response.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `请求失败（${response.status}）：${url}`);
+		throw new Error(body.error ?? `请求失败（${response.status}）`);
 	}
 	return (await response.json()) as T;
 }
@@ -201,4 +202,30 @@ export async function postOk(url: string, body?: unknown): Promise<{ ok: true; e
 		return { ok: false, error: payload.error ?? `请求失败（${response.status}）` };
 	}
 	return { ok: true };
+}
+
+// —— MCP ——
+
+/** MCP 服务状态、配置文件与日志路径。 */
+export function fetchMcpStatus(): Promise<McpStatusResponse> {
+	return fetchJson<McpStatusResponse>("/api/mcp");
+}
+
+/** 发起 OAuth 登录：返回要用户打开的授权链接，或表示已用存量令牌授权。 */
+export function startMcpLogin(name: string): Promise<{ kind: "authorized" } | { kind: "redirect"; url: string }> {
+	return fetchJson(`/api/mcp/${encodeURIComponent(name)}/login`, { method: "POST" });
+}
+
+/** 忘掉一台服务的凭据。 */
+export function logoutMcpServer(name: string): Promise<{ ok: boolean; removed: boolean }> {
+	return fetchJson(`/api/mcp/${encodeURIComponent(name)}/logout`, { method: "POST" });
+}
+
+/** 启用 / 停用一台服务（写回 mcp.json）。 */
+export function setMcpEnabled(name: string, enabled: boolean): Promise<{ ok: boolean; enabled: boolean }> {
+	return fetchJson(`/api/mcp/${encodeURIComponent(name)}`, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ enabled }),
+	});
 }

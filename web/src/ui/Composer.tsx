@@ -44,7 +44,7 @@ import { useApp, useSoftKeyboard } from "./hooks";
 import { modeLabel, presetOf } from "./preset";
 import { displayBaseName } from "./format";
 import { formatFirstToken, formatRate, type LiveRate } from "../store/live-rate";
-import { THINKING_LEVEL_HINT, thinkingLevelLabel } from "../store/thinking";
+import { thinkingLevelLabel } from "../store/thinking";
 import { WorkspaceBrowser, type WorkspaceBrowserMode } from "./WorkspaceBrowser";
 
 const INPUT_MAX_HEIGHT = 260;
@@ -777,7 +777,6 @@ function ModelArea(): ReactNode {
 								<span className="model-cell-value">{levelLabel ?? "—"}</span>
 								<ChevronRightIcon width={12} height={12} />
 							</button>
-							<p className="model-menu-note">{THINKING_LEVEL_HINT}</p>
 						</>
 					)}
 					{pane === "model" && (
@@ -991,10 +990,10 @@ export function LiveRateReading({ rate }: { rate: LiveRate }): ReactNode {
 	const lead = settled === true ? "最近一次回答" : "实时速率";
 	const detail =
 		first === undefined
-			? `${speed ?? ""}（按字符估算，只算最近 2 秒）`
+			? `${speed ?? ""}：最近 2 秒的输出速度`
 			: speed === undefined
-				? `${first}：请求开始到第一个内容块`
-				: `${first}：请求开始到第一个内容块 · ${speed}：最近 2 秒的输出（按字符估算，不累计平均）`;
+				? `${first}：从发送到出现第一个字`
+				: `${first}：从发送到出现第一个字 · ${speed}：最近 2 秒的输出速度`;
 	return (
 		<span
 			id="live-rate"
@@ -1106,7 +1105,7 @@ function UsageMeter(): ReactNode {
 				type="button"
 				className="usage-pill usage-trigger"
 				aria-expanded={open}
-				title={`上下文已用 ${percentText}${app.context?.estimated === true ? "（按字符估算）" : ""}，点开看分解`}
+				title={`上下文已用 ${percentText}${app.context?.estimated === true ? "（估算）" : ""}，点开看分解`}
 				onClick={() => setOpen(!open)}
 			>
 				<ContextRing percent={percent} />
@@ -1153,7 +1152,7 @@ function UsagePanel({ context, usageDoc }: { context: import("../api").ContextOc
 		if (context.model !== null) {
 			rows.push(
 				<div className="usage-panel-note" key="note">
-					{`${context.model.provider}/${context.model.modelId}${context.estimated ? " · 估算值" : ""}`}
+					{`${context.model.provider}/${context.model.modelId}${context.estimated ? " · 估算" : ""}`}
 				</div>,
 			);
 		}

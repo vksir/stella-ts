@@ -326,7 +326,7 @@ describe("技能与预设、会话快照", () => {
 		expect(gone).toEqual({ error: "unreadable" });
 	});
 
-	it("extensions 为空数组时，选了技能会自动带上 stella-skills，工作目录段也照旧补上", async () => {
+	it("extensions 为空数组时，选了技能会自动带上 stella-skills，工作目录与 MCP 基础设施也补上", async () => {
 		const app = createApp(stella);
 		await writeFile(
 			join(dataDir, "stella.config.json"),
@@ -338,7 +338,12 @@ describe("技能与预设、会话快照", () => {
 		const id = await createConversation("bare");
 		const conversation = await stella.harness.conversation(id, BACKGROUND_CONTEXT);
 		const agent = await conversation!.agent(BACKGROUND_CONTEXT);
-		expect(agent.extensions.map((extension) => extension.name)).toEqual(["stella-skills", "stella-workspace"]);
+		expect(agent.extensions.map((extension) => extension.name)).toEqual([
+			"stella-skills",
+			"stella-workspace",
+			"stella-mcp",
+			"stella-manage",
+		]);
 	});
 
 	it("写回只改 skills，保留其他预设、字段与内置预设的完整定义", async () => {
@@ -535,7 +540,7 @@ describe("内置技能目录", () => {
 		};
 		expect(body.dir).toBe(join(dataDir, "skills"));
 		expect(body.builtinDir).toBe(stella.config.builtinSkillsDir);
-		expect(body.skills.map((skill) => skill.name)).toContain("create-skill");
+		expect(body.skills.map((skill) => skill.name)).toContain("skill-manage");
 	});
 });
 

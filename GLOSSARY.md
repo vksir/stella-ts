@@ -56,8 +56,9 @@ _Avoid_: workspace（与仓库的 npm workspaces 撞词，禁用）、沙盒、�
 _Avoid_: 默认目录、共享目录
 
 **收藏**:
-用户在模型列表中标记的模型，浏览器本地偏好，排序在列表最前。
-_Avoid_: 置顶（收藏的动作是"收藏"，"排在前"是其效果）、pin
+用户在模型列表中标记的模型，排序在列表最前。收藏持久化在服务端运行配置（`stella.config.json` 的
+`favoriteModels`），与浏览器无关，换浏览器或客户端一致；它不是可切换模型的范围限制，收藏与否不影响模型是否可用。
+_Avoid_: 置顶（收藏的动作是"收藏"，"排在前"是其效果）、pin、scoped-models（那是 pi 的实现名，Stella 用「收藏」）
 
 **提交（Submission）**:
 一次交给会话处理的新输入。相同 requestId 的重复提交会被去重，视为同一次。
@@ -76,12 +77,28 @@ _Avoid_: 一次运行、run、回合、T、轮
 _Avoid_: 扩展、提示词模板、插件、工具
 
 **内置技能**:
-随代码发布的技能（`skills/`，只读，升级时随之更新），与用户技能合并成同一份清单；首个内置技能 `create-skill` 是写法指南。
+随代码发布的技能（`skills/`，只读，升级时随之更新），与用户技能合并成同一份清单；内置技能按 `<域>-manage` 命名：`skill-manage` 是技能写法指南，`mcp-manage` 是 MCP 接入指南。
 _Avoid_: 默认技能（它与用户技能一样可被预设关掉，不是不可选的默认值）
 
 **扩展（extension）**:
 一直装载的能力包：向系统提示注入 section，并/或提供工具。与技能的差别是「总是装载」——它的全部内容每一轮都在上下文里。
 _Avoid_: 插件、技能（技能只常驻 description）
+
+**MCP 服务**:
+一个外部工具服务，按 Model Context Protocol 描述自己能做什么。配置写在 `$STELLA_DATA_DIR/mcp.json`（`mcpServers` 形状，与其它 MCP 客户端一致），改完自动热加载。Stella 常驻单进程，所以**一台服务全进程只有一个连接**，所有会话共享；它的工具只在 `codemode` 脚本里可达，不直接声明给模型。
+_Avoid_: 插件、扩展（扩展是 Stella 自己的装载单元）、MCP server（口语可，文档统一用"MCP 服务"）
+
+**MCP 工具命名空间**:
+一台 MCP 服务的工具名前缀，形如 `mcp__github`；单个工具是 `mcp__github__search_issues`。系统提示词的 `<mcp_servers>` 段按命名空间列服务，模型据此知道有哪些服务可搜。
+_Avoid_: 工具组、分类
+
+**MCP 凭据**:
+MCP 服务的 OAuth 令牌与客户端注册信息，存在 `$STELLA_DATA_DIR/mcp-auth.json`（0600），与 `mcp.json` 分开。登录走 `manage` 的 `mcp_login` 或设置面板；回调地址需要 `STELLA_PUBLIC_URL`。
+_Avoid_: token、密钥（那是模型密钥）、session
+
+**MCP 段**:
+系统提示词里的 `<mcp_servers>`，装在 `<cwd>` 之后（与 pi 一致）。只列启用服务的命名空间与一句简介，**不写连接状态**——状态抖动会反复改写系统提示词，击穿前缀缓存。状态只在 `manage` 的返回与设置面板里。
+_Avoid_: MCP 提示词、服务器列表
 
 **模型密钥**:
 某家模型提供方（provider）发给用户的密钥，配置了哪家就用哪家。与「登录密钥」是两回事。

@@ -10,7 +10,8 @@
  * 因此修改预设只影响之后新建的会话（已有会话保留自己的 agent）。
  *
  * 容错：文件不存在用内置默认值；解析失败保留上一份生效配置并记录错误。
- * 部署字段只读；管理页可经 `updatePresetSkills` 写回 `presets[].skills`（见 ADR-0005）。
+ * 部署字段只读；管理页可经 `updatePresetSkills` 写回 `presets[].skills`（见 ADR-0005），
+ * 模型收藏可经 `updateFavoriteModels` 写回 `favoriteModels`（见 ADR-0025）。
  */
 import { readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
@@ -60,6 +61,11 @@ export interface StellaRuntimeConfig {
 	readonly presets: readonly PresetDefinition[];
 	readonly defaultPreset: string;
 	readonly defaultMaxTurns: number;
+	/**
+	 * 收藏的模型（`provider/modelId`，按收藏顺序）——Stella 对 pi `scoped-models` 的对应物。
+	 * 只在模型列表里排到最前，不限制可用模型；持久化在运行配置文件里，跨浏览器生效。
+	 */
+	readonly favoriteModels: readonly string[];
 }
 
 /** 内置标准预设：选择全部已安装扩展与工具（名单为 null，意味着跟随注册表）。 */
@@ -89,6 +95,7 @@ export const DEFAULT_RUNTIME_CONFIG: StellaRuntimeConfig = {
 	presets: [STANDARD_PRESET],
 	defaultPreset: STANDARD_PRESET.id,
 	defaultMaxTurns: DEFAULT_MAX_TURNS,
+	favoriteModels: [],
 };
 
 /** `presets` 里允许的 id：小写字母/数字/短横线，且不以短横线开头。 */
@@ -107,6 +114,30 @@ function readStringArray(value: unknown): readonly string[] | null | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const names = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 	return names.map((name) => name.trim());
+}
+
+/**
+ * 模型收藏的键：`provider/modelId`。只校验形状（第一段非空、第二段非空），
+ * 不要求模型此刻在目录里——provider 的 key 暂时撤掉时收藏不该被清掉。
+ */
+function isModelKey(value: string): boolean {
+	const slash = value.indexOf("/");
+	return slash > 0 && slash < value.length - 1;
+}
+
+/** 读取 `favoriteModels`：去空白、去重、丢弃不合形状的条目。 */
+function readFavoriteModels(value: unknown): readonly string[] {
+	if (!Array.isArray(value)) return [];
+	const keys: string[] = [];
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item !== "string") continue;
+		const key = item.trim();
+		if (!isModelKey(key) || seen.has(key)) continue;
+		seen.add(key);
+		keys.push(key);
+	}
+	return keys;
 }
 
 function readPreset(value: unknown): PresetDefinition | undefined {
@@ -169,6 +200,7 @@ export function resolveRuntimeConfig(raw: unknown): StellaRuntimeConfig {
 	};
 
 	const defaultMaxTurns = isPositiveInteger(raw.defaultMaxTurns) ? raw.defaultMaxTurns : DEFAULT_MAX_TURNS;
+	const favoriteModels = readFavoriteModels(raw.favoriteModels);
 
 	// 内置标准预设先入位；文件里的同名预设整体覆盖它，其余按文件顺序追加。
 	const presets = new Map<string, PresetDefinition>([[STANDARD_PRESET.id, STANDARD_PRESET]]);
@@ -193,7 +225,7 @@ export function resolveRuntimeConfig(raw: unknown): StellaRuntimeConfig {
 	if (defaultPreset !== requested) {
 		console.warn(`[stella] 默认预设 "${requested}" 不存在，改用 "${defaultPreset}"`);
 	}
-	return { settings, presets: presetList, defaultPreset, defaultMaxTurns };
+	return { settings, presets: presetList, defaultPreset, defaultMaxTurns, favoriteModels };
 }
 
 /** 配置文件的读取、校验与热更新。 */
@@ -228,10 +260,37 @@ export class StellaSettingsStore {
 	/**
 	 * 把某个预设的技能白名单写回配置文件（管理页用），返回是否成功。
 	 *
-	 * 读-改-写：保留文件里其他预设与字段；写同目录临时文件再 rename，避免 fs.watch
-	 * 读到半截内容。内置预设（文件里没有）追加一条同名覆盖定义，其余能力沿用缺省。
+	 * 内置预设（文件里没有）追加一条同名覆盖定义，其余能力沿用缺省。
 	 */
 	updatePresetSkills(presetId: string, skills: readonly string[] | null): boolean {
+		const existing = this.preset(presetId);
+		return this.#write((raw) => {
+			const presets: unknown[] = Array.isArray(raw.presets) ? [...raw.presets] : [];
+			// 与 resolveRuntimeConfig 的 Map 一致：同 id 多条时最后一条生效，写回也要改最后一条。
+			const index = presets.findLastIndex((item) => isRecord(item) && item.id === presetId);
+			if (index >= 0) {
+				const item = presets[index];
+				if (!isRecord(item)) return undefined;
+				presets[index] = { ...item, skills };
+			} else {
+				if (existing === undefined) return undefined;
+				// 写出完整生效定义：将来内置预设新增非 null 字段时不会被静默重置。
+				presets.push({ ...existing, skills });
+			}
+			return { ...raw, presets };
+		});
+	}
+
+	/** 把模型收藏写回配置文件，返回是否成功。 */
+	updateFavoriteModels(models: readonly string[]): boolean {
+		return this.#write((raw) => ({ ...raw, favoriteModels: [...models] }));
+	}
+
+	/**
+	 * 读-改-写配置文件：保留其他字段；写同目录临时文件再 rename，避免 fs.watch
+	 * 读到半截内容。mutate 返回 undefined 表示放弃写入（例如预设不存在）。
+	 */
+	#write(mutate: (raw: Record<string, unknown>) => Record<string, unknown> | undefined): boolean {
 		let raw: Record<string, unknown> = {};
 		let text: string;
 		try {
@@ -239,7 +298,7 @@ export class StellaSettingsStore {
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			if (code !== "ENOENT") {
-				console.warn(`[stella] 读取配置失败，未写入技能开关：${this.#path}`, error);
+				console.warn(`[stella] 读取配置失败，未写入：${this.#path}`, error);
 				return false;
 			}
 			text = "{}";
@@ -248,25 +307,12 @@ export class StellaSettingsStore {
 			const parsed: unknown = JSON.parse(text);
 			if (isRecord(parsed)) raw = parsed;
 		} catch (error) {
-			console.error(`[stella] 配置文件解析失败，未写入技能开关：${this.#path}`, error);
+			console.error(`[stella] 配置文件解析失败，未写入：${this.#path}`, error);
 			return false;
 		}
 
-		const existing = this.preset(presetId);
-		const presets: unknown[] = Array.isArray(raw.presets) ? [...raw.presets] : [];
-		// 与 resolveRuntimeConfig 的 Map 一致：同 id 多条时最后一条生效，写回也要改最后一条。
-		const index = presets.findLastIndex((item) => isRecord(item) && item.id === presetId);
-		if (index >= 0) {
-			const item = presets[index];
-			if (!isRecord(item)) return false;
-			presets[index] = { ...item, skills };
-		} else {
-			if (existing === undefined) return false;
-			// 写出完整生效定义：将来内置预设新增非 null 字段时不会被静默重置。
-			presets.push({ ...existing, skills });
-		}
-
-		const next = { ...raw, presets };
+		const next = mutate(raw);
+		if (next === undefined) return false;
 		const temporary = `${this.#path}.tmp`;
 		try {
 			writeFileSync(temporary, `${JSON.stringify(next, null, "\t")}\n`, "utf8");

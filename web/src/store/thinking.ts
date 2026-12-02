@@ -22,6 +22,3 @@ export const THINKING_LEVEL_LABEL: Readonly<Record<ThinkingLevel, string>> = {
 export function thinkingLevelLabel(level: ThinkingLevel | null | undefined): string {
 	return level === null || level === undefined ? "—" : THINKING_LEVEL_LABEL[level];
 }
-
-/** 触发按钮上的短说明：服务端不做模型特判，所以七档总是全部可点。 */
-export const THINKING_LEVEL_HINT = "模型不支持的等级由 provider 自行降级；对下一条消息生效。";

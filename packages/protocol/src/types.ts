@@ -288,10 +288,12 @@ export interface ModelInfo extends ModelRefPayload {
 	selected?: boolean;
 }
 
-/** GET /api/models 响应：目录 + 默认模型 + （配置的默认模型不可用时的）回落信息。 */
+/** GET /api/models 响应：目录 + 默认模型 + 收藏 + （配置的默认模型不可用时的）回落信息。 */
 export interface ModelCatalog {
 	models: ModelInfo[];
 	defaultModel: ModelRefPayload;
+	/** 收藏的模型 key（`provider/modelId`，按收藏顺序）；服务端运行配置，跨浏览器一致。 */
+	favorites: string[];
 	defaultModelFallback?: { from: string; to: ModelRefPayload };
 }
 
@@ -364,4 +366,37 @@ export function resultText(result: ToolResultMessage): string {
 
 export function modelKey(model: ModelRefPayload): string {
 	return `${model.provider}/${model.modelId}`;
+}
+
+// —— MCP ——
+
+/** 一台 MCP 服务的连接状态，与 `server/src/mcp/connection.ts` 的 `McpConnectionState` 一致。 */
+export type McpConnectionState =
+	| "disabled"
+	| "starting"
+	| "connecting"
+	| "connected"
+	| "needs-auth"
+	| "failed"
+	| "disconnected";
+
+/** `GET /api/mcp` 里的一台服务。 */
+export interface McpServerStatusView {
+	readonly name: string;
+	readonly namespace: string;
+	readonly state: McpConnectionState;
+	readonly enabled: boolean;
+	readonly tools: number;
+	readonly resources: boolean;
+	readonly needsSignIn: boolean;
+	readonly description?: string;
+	readonly error?: string;
+}
+
+/** `GET /api/mcp` 的响应：服务列表、两个路径与配置诊断。 */
+export interface McpStatusResponse {
+	readonly configPath: string;
+	readonly logPath: string;
+	readonly servers: readonly McpServerStatusView[];
+	readonly issues: readonly { readonly name?: string; readonly message: string }[];
 }

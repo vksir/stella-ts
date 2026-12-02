@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { codemodePrompt } from "../src/prompt/codemode.js";
 import { guardPrompt } from "../src/prompt/guard.js";
+import { managePrompt } from "../src/prompt/manage.js";
+import { mcpPrompt } from "../src/prompt/mcp.js";
 import { personaPrompt } from "../src/prompt/persona.js";
 import { skillsPrompt } from "../src/prompt/skills.js";
 import { subagentPrompt } from "../src/prompt/subagent.js";
@@ -137,6 +139,48 @@ describe("prompt 包：文案定点", () => {
 		]);
 	});
 
+
+	it("MCP 段：首行照抄 pi，省略行用句号而不是 pi 的分号", () => {
+		expect(mcpPrompt.system.intro).toBe(
+			"MCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts.",
+		);
+		expect(mcpPrompt.system.serverLine({ namespace: "mcp__github" })).toBe("- mcp__github (codemode)");
+		expect(mcpPrompt.system.serverLine({ namespace: "mcp__github", summary: "Repos and issues." })).toBe(
+			"- mcp__github (codemode): Repos and issues.",
+		);
+		expect(mcpPrompt.system.omitted(1)).toBe(
+			"- … 1 more server. Find their tools with `searchTools()`.",
+		);
+		expect(mcpPrompt.system.omitted(3)).toBe(
+			"- … 3 more servers. Find their tools with `searchTools()`.",
+		);
+	});
+
+	it("manage：首行与 MCP 无关，三个动作逐条列出", () => {
+		expect(managePrompt.declarations.description).toBe(
+			[
+				"Manage Stella: the services it is connected to and their state.",
+				"",
+				"- mcp_list: what each configured MCP server is doing, with the paths of its configuration and log.",
+				"- mcp_login: start an OAuth sign-in for one MCP server and return the URL the user opens.",
+				"- mcp_logout: forget one MCP server's stored credentials.",
+			].join(String.fromCharCode(10)),
+		);
+		expect(managePrompt.declarations.parameters.action).toBe("One of: mcp_list, mcp_login, mcp_logout.");
+		expect(managePrompt.declarations.parameters.server).toBe(
+			"MCP server name. Required for `mcp_login` and `mcp_logout`. On `mcp_list`, limits the report to that server.",
+		);
+	});
+
+	it("manage / MCP 的状态措辞对齐 pi", () => {
+		expect(managePrompt.results.connected(23, true)).toBe("connected · 23 tools · resources");
+		expect(managePrompt.results.connected(1, false)).toBe("connected · 1 tool");
+		expect(managePrompt.results.needsSignIn).toBe("needs sign-in");
+		expect(managePrompt.results.failed("spawn npx ENOENT")).toBe("failed: spawn npx ENOENT");
+		expect(managePrompt.results.configPath("/d/mcp.json")).toBe("config /d/mcp.json");
+		expect(managePrompt.results.logPath("/d/mcp.log")).toBe("log /d/mcp.log");
+	});
+
 	it("prompt 包的所有文案都是英文（无中日韩全角字符）", () => {
 		const rendered = [
 			...stringLeaves(personaPrompt),
@@ -151,6 +195,22 @@ describe("prompt 包：文案定点", () => {
 			codemodePrompt.declarations.outputUnclear("x"),
 			subagentPrompt.results.didNotAnswer("error"),
 			guardPrompt.results.blocked("reason"),
+			...stringLeaves(mcpPrompt),
+			...stringLeaves(managePrompt),
+			mcpPrompt.system.serverLine({ namespace: "mcp__github", summary: "Repos." }),
+			mcpPrompt.system.omitted(2),
+			managePrompt.results.connected(2, false),
+			managePrompt.results.failed("boom"),
+			managePrompt.results.configIssue("x: bad"),
+			managePrompt.results.unknownServer("x"),
+			managePrompt.results.signInUrl("mcp__x", "https://example.com"),
+			managePrompt.results.signedOut("mcp__x"),
+			managePrompt.results.noCredentials("mcp__x"),
+			managePrompt.results.noOAuth("mcp__x"),
+			managePrompt.results.notConnected("mcp__x", "failed: boom"),
+			mcpPrompt.results.listFailed("mcp__x", "boom"),
+			mcpPrompt.results.readFailed("mcp__x", "fixture://doc", "boom"),
+			mcpPrompt.results.noResources("mcp__x"),
 		];
 		for (const text of rendered) expect(text, text).not.toMatch(CJK);
 	});

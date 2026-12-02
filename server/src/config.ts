@@ -77,6 +77,19 @@ export interface StellaConfig {
 	 * 调小可在短会话上验证翻页/缺口补页；调大用于长会话压测。
 	 */
 	readonly entryWindow: number;
+	/** MCP 配置：`<dataDir>/mcp.json`（可选，热加载）。 */
+	readonly mcpPath: string;
+	/** MCP 的 OAuth 凭据：`<dataDir>/mcp-auth.json`（0600）。 */
+	readonly mcpAuthPath: string;
+	/** MCP 连接与工具调用日志：`<dataDir>/mcp.log`（5MB 轮转）。 */
+	readonly mcpLogPath: string;
+	/** MCP 结果全文与二进制落盘目录：`<dataDir>/mcp-output/`。 */
+	readonly mcpOutputDir: string;
+	/**
+	 * 对外根地址（`STELLA_PUBLIC_URL`，如 `https://stella.example.com`）。
+	 * OAuth 回调地址需要它：没有配置时只用回环地址拼，绝不信任未经校验的 Host 头。
+	 */
+	readonly publicUrl: string | undefined;
 }
 
 export const DEFAULT_MODEL_SPEC = "deepseek/deepseek-chat";
@@ -134,6 +147,22 @@ export function parseModelSpec(spec: string): { provider: string; modelId: strin
 	return { provider, modelId };
 }
 
+/** 解析 `STELLA_PUBLIC_URL`：必须是 http/https 的绝对地址，去掉末尾斜杠。 */
+export function parsePublicUrl(raw: string | undefined): string | undefined {
+	const value = raw?.trim();
+	if (value === undefined || value.length === 0) return undefined;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		throw new Error(`STELLA_PUBLIC_URL 写法无效："${value}"。应为 https://主机[:端口] 形式。`);
+	}
+	if (url.protocol !== "https:" && url.protocol !== "http:") {
+		throw new Error(`STELLA_PUBLIC_URL 必须是 http 或 https 地址："${value}"`);
+	}
+	return url.origin;
+}
+
 /** 是否是回环监听地址（127/8、localhost、::1；也认 IPv4-mapped IPv6）。 */
 export function isLoopbackHost(host: string): boolean {
 	const value = host.trim().toLowerCase();
@@ -173,6 +202,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): StellaConfig {
 		configPath: resolve(dataDir, "stella.config.json"),
 		workspaceDir: resolve(dataDir, "workspace"),
 		skillsDir: resolve(dataDir, "skills"),
+		mcpPath: resolve(dataDir, "mcp.json"),
+		mcpAuthPath: resolve(dataDir, "mcp-auth.json"),
+		mcpLogPath: resolve(dataDir, "mcp.log"),
+		mcpOutputDir: resolve(dataDir, "mcp-output"),
+		publicUrl: parsePublicUrl(env.STELLA_PUBLIC_URL),
 		builtinSkillsDir: resolve(env.STELLA_BUILTIN_SKILLS_DIR?.trim() || DEFAULT_BUILTIN_SKILLS_DIR),
 		defaultModelSpec: spec,
 		attributionUrl: env.STELLA_ATTRIBUTION_URL?.trim() || "http://localhost",

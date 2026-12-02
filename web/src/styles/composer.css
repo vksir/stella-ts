@@ -430,13 +430,6 @@ html[data-theme="dark"] .composer:focus-within {
 	color: var(--ink-5);
 }
 
-.model-menu-note {
-	margin: 4px 8px 2px;
-	color: var(--ink-4);
-	font-size: 11px;
-	line-height: 16px;
-}
-
 /* 下钻面板头部：返回按钮 + 面板名。 */
 .model-pane-head {
 	display: flex;

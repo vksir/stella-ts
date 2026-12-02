@@ -13,6 +13,10 @@ Stella 是一个万用日常型 Agent：Web 页面对话，可读写文件、运
 - 技能正文（`skills/*/SKILL.md`、`data/skills/*/SKILL.md`）不是提示词，不归这套规范管：必须随
   技能目录发布，但不要求英文、不出前后对比、不需审核。
 - 文案会被 `server/test/prompt-copy.test.ts` 钉住；改文案必须同步改该测试。
+- `@earendil-works/pi-*` 与 `@earendil-works/chord` 依赖一律跟随 npm 最新版，升级不再逐次确认；升完跑
+  全量 `npm test` 与 `npm run typecheck`，接口变更按 `CHANGELOG.md` 的 Migration 改。
+- 界面文案（按钮、空态、toast、tooltip、`aria-label`）只说明状态、操作与后果，禁止解释实现原理、
+  数据来源或代码细节；规则与检查清单见 `docs/web-ui-copy.md`。
 
 ## 测试规范
 

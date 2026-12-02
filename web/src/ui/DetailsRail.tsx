@@ -98,7 +98,7 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 						)}
 					</div>
 					<p className="dc-desc">
-						{preset?.description ?? "该会话创建于预设元数据之前；能力已锁定在会话里。"}
+						{preset?.description ?? "暂无预设说明。"}
 					</p>
 					{chips.length > 0 && (
 						<div className="dc-chips">
@@ -208,7 +208,7 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 					</div>
 				</div>
 
-				<div className="details-note">Stella · 服务端执行。工具调用会真实读写服务端工作目录、执行命令。</div>
+				<div className="details-note">工具调用会真实读写工作目录、执行命令。</div>
 			</div>
 
 			{traceOpen && (

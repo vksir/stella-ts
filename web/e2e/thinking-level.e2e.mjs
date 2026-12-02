@@ -140,7 +140,7 @@ function rootMenuExpr() {
 			label: (cell.querySelector(".model-cell-label")?.textContent ?? "").trim(),
 			value: (cell.querySelector(".model-cell-value")?.textContent ?? "").trim(),
 		}));
-		return JSON.stringify({ ok: true, cells });
+		return JSON.stringify({ ok: true, cells, note: (menu.querySelector(".model-menu-note")?.textContent ?? "").trim() });
 	})()`;
 }
 
@@ -267,6 +267,9 @@ async function main() {
 		}
 		if (root.cells[0].value !== modelLabel) {
 			throw new Error(`根页模型值「${root.cells[0].value}」与模型位「${modelLabel}」不一致`);
+		}
+		if (root.note !== "") {
+			throw new Error(`根页不应有说明文字（不向用户解释 provider / 降级），实际是「${root.note}」`);
 		}
 		ab(["screenshot", ROOT_SHOT]);
 

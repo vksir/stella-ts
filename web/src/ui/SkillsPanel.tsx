@@ -150,7 +150,7 @@ export function SkillsPanel({ presets, initialPreset, onClose }: SkillsPanelProp
 						<p className="skills-empty">正在读取技能目录…</p>
 					) : skills.length === 0 ? (
 						<p className="skills-empty">
-							还没有技能。在 <code>{dir}</code> 下放一个 <code>名字/SKILL.md</code>，开头写 name 与 description。
+							还没有技能。在 <code>{dir}</code> 下放一个 <code>名字/SKILL.md</code>。
 						</p>
 					) : (
 						<ul className="skills-list">
@@ -176,7 +176,7 @@ export function SkillsPanel({ presets, initialPreset, onClose }: SkillsPanelProp
 					)}
 
 					{missing.length > 0 && (
-						<p className="skills-note">{`配置里还有目录中找不到的技能，保存时原样保留：${missing.join("、")}`}</p>
+						<p className="skills-note">{`技能目录中找不到：${missing.join("、")}（保存时保留）`}</p>
 					)}
 					{diagnostics.length > 0 && (
 						<div className="skills-diagnostics">

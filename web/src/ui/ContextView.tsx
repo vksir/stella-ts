@@ -111,7 +111,7 @@ function SystemPromptCard({ text }: { text: string }): ReactNode {
 				</div>
 			</div>
 			{text.length === 0 ? (
-				<div className="empty-note">首轮请求后显示：系统提示词在第一次运行开始时写入会话。</div>
+				<div className="empty-note">首轮请求后显示。</div>
 			) : (
 				<pre className="ctx-prompt">{text}</pre>
 			)}

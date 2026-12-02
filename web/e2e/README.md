@@ -1,3 +1,24 @@
+## MCP 面板（`mcp.e2e.mjs`）
+
+验证侧栏「MCP」入口与面板：
+
+1. 面板列出配置里的服务，状态行含命名空间（`mcp__<server>`）与「已连接 · N 个工具」；
+2. 点「停用」→ 状态变「已停用」；点「启用」→ 回到「已连接」（动作写回 `mcp.json`，热加载摘掉又装回工具）；
+3. 面板底部给出运行实例正在用的 `mcp.json` 与 `mcp.log` 绝对路径。
+
+用例会临时写入 `mcp.json` 指向 stdio fixture（`server/test/fixtures/mcp-server.mjs`），
+开始前备份、结束后原样恢复。
+
+### 运行
+
+```bash
+npm run test:e2e:mcp
+```
+
+需要本机跑一个 faux 模式的 Stella（`STELLA_FAUX=1 npm run dev`）。可选环境变量：
+`STELLA_E2E_URL`、`STELLA_E2E_TOKEN`、`STELLA_E2E_MCP_CONFIG`（运行实例用的 `mcp.json` 路径，
+默认仓库根 `data/mcp.json`）、`STELLA_E2E_TIMEOUT_MS`。截图在 `shots/e2e-mcp/`。
+
 # E2E 测试
 
 真实浏览器用例，依赖已启动的 Stella 与 `agent-browser`；不在 `npm test` 里跑（需要真实模型、耗时与 token 成本都不适合每次单测）。
@@ -122,7 +143,8 @@ faux 模式（`STELLA_FAUX=1`）即可跑，不需要真实模型；但**必须�
 验证 composer 模型位的思考强度控制与 provider 名称：
 
 1. 模型位显示 `provider/modelId · 思考强度`（provider 前缀必须在，不能只有模型友好名）；
-2. 点开是两级菜单：根页「模型 / 思考强度」，根页模型值与模型位一致；
+2. 点开是两级菜单：根页只有「模型 / 思考强度」两行，模型值与模型位一致，没有解释 provider
+   或降级机制的说明文字；
 3. 思考强度面板列出七档（关闭 / 极低 / 低 / 中 / 高 / 极高 / 最高），当前档有勾选；
 4. 选一个与当前不同的档（新部署下是「高」，重复跑时目标会换成「低」）后菜单收起、
    模型位立刻更新，服务端 settings 的 `thinkingLevel` 与目标档一致；
@@ -204,3 +226,26 @@ npm run test:e2e
 ```
 
 用例会新建一个真实会话并发送一条会触发 thinking 的消息；完成后通过 API 删除该会话（不影响已有会话）。截图在 `shots/e2e-thinking/`（`shots/` 已 gitignore）。
+
+## 模型收藏跨浏览器（`model-favorites.e2e.mjs`）
+
+验证收藏从浏览器本地迁到服务端运行配置后仍然工作：
+
+0. 旧版 `localStorage` 里的收藏在启动时自动迁移到服务端一次，成功后删除旧键；
+1. 浏览器 A 收藏一个模型：模型下拉出现「★ 收藏」组，星标点亮，`GET /api/models`
+   的 `favorites` 包含它；
+2. 浏览器 B（agent-browser 独立 session = 独立 localStorage）打开同一部署：收藏从服务端恢复，
+   同一个模型在「★ 收藏」组里，且 `localStorage` 里没有旧的 `stella.model-favorites` 键；
+3. 浏览器 B 取消收藏：服务端立即移除；
+4. 浏览器 A 刷新：取消收藏同样生效（服务端权威，不是本地缓存）；
+5. 用例结束恢复原收藏列表并删除新建的测试会话。
+
+### 运行
+
+```bash
+npm run test:e2e:favorites
+```
+
+faux 模式（`STELLA_FAUX=1`）即可跑，不需要真实模型。可选环境变量与其他用例相同：
+`STELLA_E2E_URL`、`STELLA_E2E_TOKEN`（缺省读仓库根 `.env` 的 `STELLA_TOKEN`）、`STELLA_E2E_TIMEOUT_MS`。
+截图在 `shots/e2e-model-favorites/`（`shots/` 已 gitignore）。

@@ -8,7 +8,9 @@
  */
 import type { AgentChange, Extension, ModelRef, Registry, ToolRegistration } from "@earendil-works/pi-durable";
 import { SKILLS_EXTENSION_NAME, type Skill } from "./extensions/skills/index.js";
+import { MANAGE_EXTENSION_NAME } from "./extensions/manage.js";
 import { WORKSPACE_EXTENSION_NAME } from "./extensions/workspace.js";
+import { MCP_EXTENSION_NAME } from "./mcp/index.js";
 import type { PresetDefinition, StellaSettingsStore } from "./settings.js";
 
 /** `GET /api/presets` 的展示形状。 */
@@ -88,17 +90,34 @@ function withSkillsExtension(
 }
 
 /**
- * 工作目录 section 是基础设施，不是能力：白名单（含 `[]`）漏写它时补上，否则模型不知道
- * 自己在哪个目录里干活，会把产物写进技能目录。`null`/缺省 = 全部已安装，本来就有。
+ * 基础设施扩展与「能力」扩展不同：白名单（含 `[]`）漏写它们时补上。
+ *
+ * - `stella-workspace`：模型不知道自己在哪个目录里干活，会把产物写进技能目录。
+ * - `stella-mcp` / `stella-manage`：MCP 的聚合扩展与诊断工具。它们靠**固定名字**热更新，
+ *   显式名单里漏掉就等于把 MCP 能力整体关掉，而且用户不会知道自己关了什么。
+ *
+ * `null`/缺省 = 全部已安装，本来就有，不用补。
  */
-function withWorkspaceExtension(
+const INFRASTRUCTURE_EXTENSIONS = [
+	WORKSPACE_EXTENSION_NAME,
+	MCP_EXTENSION_NAME,
+	MANAGE_EXTENSION_NAME,
+] as const;
+
+function withInfrastructureExtensions(
 	registry: Registry,
 	extensions: readonly Extension[] | undefined,
 ): readonly Extension[] | undefined {
 	if (extensions === undefined) return extensions;
-	if (extensions.some((extension) => extension.name === WORKSPACE_EXTENSION_NAME)) return extensions;
-	const workspaceExtension = registry.snapshot().extension(WORKSPACE_EXTENSION_NAME);
-	return workspaceExtension === undefined ? extensions : [...extensions, workspaceExtension];
+	const snapshot = registry.snapshot();
+	const added: Extension[] = [];
+	for (const name of INFRASTRUCTURE_EXTENSIONS) {
+		if (extensions.some((extension) => extension.name === name)) continue;
+		if (added.some((extension) => extension.name === name)) continue;
+		const extension = snapshot.extension(name);
+		if (extension !== undefined) added.push(extension);
+	}
+	return added.length === 0 ? extensions : [...extensions, ...added];
 }
 
 function resolveTools(
@@ -141,7 +160,7 @@ export function resolvePresetAgent(
 		runtime.presets[0]!;
 	const skills = resolveSkills(preset, allSkills);
 	const baseExtensions = withSkillsExtension(registry, resolveExtensions(registry, preset.extensions), skills);
-	const extensions = withWorkspaceExtension(registry, baseExtensions);
+	const extensions = withInfrastructureExtensions(registry, baseExtensions);
 	const tools = resolveTools(registry, preset.tools);
 	const modelTools = resolveTools(registry, preset.modelTools);
 	const agent: AgentChange = {

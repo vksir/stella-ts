@@ -127,7 +127,22 @@ bash /shared/bin/stella-deploy --no-pull
 用于 Stella 改完代码、跑过测试但还没提交时先验证。验证通过后仍应提交并推送，否则下次
 `git pull` 会拒绝或有分叉。
 
-## 三、依赖与容器重建
+## 三、部署前的环境变量检查清单
+
+`live.sh` / 本地 `deploy.sh` 只做健康检查，**不会**替你补这些变量；缺了服务能起，但对应功能是残的。
+
+| 变量 | 缺失时的表现 | 检查 |
+| --- | --- | --- |
+| `STELLA_TOKEN` | 启动即失败（非回环监听时） | `docker exec stella sh -c 'echo ${STELLA_TOKEN:+set}'` |
+| `STELLA_PUBLIC_URL` | MCP 的 OAuth 登录拼不出回调地址：`manage` 的 `mcp_login` 与面板「登录」都只会报错（见 ADR-0026） | `awk -F= '/^STELLA_PUBLIC_URL=/{print $2}' /opt/stella/config/.env` |
+| `STELLA_BUILTIN_SKILLS_DIR` | 斜杠菜单里没有 `/skill:*`（部署脚本会警告） | `sed -n 's/^STELLA_BUILTIN_SKILLS_DIR=//p' /opt/stella/config/.env` |
+| `STELLA_DOWNLOADS_DIR` | 设置菜单显示「暂未提供」安卓版（部署脚本会警告） | `sed -n 's/^STELLA_DOWNLOADS_DIR=//p' /opt/stella/config/.env` |
+
+`STELLA_PUBLIC_URL` 就是用户浏览器访问的那个地址（含反代端口），例如 `https://stella.example.com`。
+它不进仓库，只放宿主 `/opt/stella/config/.env`：OAuth 的 `redirect_uri` 用它拼，绝不会拿未校验的
+`Host` 头去注册回调地址。
+
+## 四、依赖与容器重建
 
 - 只改代码：`live.sh` 默认路径即可。
 - 改了 `package.json` / `package-lock.json`：`live.sh` 检测到锁文件变化会自动装生产依赖；
@@ -135,7 +150,7 @@ bash /shared/bin/stella-deploy --no-pull
 - 改挂载、镜像、Node 版本、apt 包：必须重建容器。重建时保留四个挂载：
   `config`、`data`、`home`、`shared`；具体步骤见部署运维手册。
 
-## 四、安全边界
+## 五、安全边界
 
 - `GH_TOKEN` 与 `STELLA_TOKEN` 只放宿主 `/opt/stella/config/.env`，不要提交。
 - `/opt/stella/home` 含 `gh` 登录态与 SSH 私钥，权限保持 700；`/shared` 是代码与日志，不含密钥。

@@ -42,8 +42,8 @@ describe("失败卡片文案", () => {
 		expect(failureCardText(undefined, undefined)).toContain("未知");
 	});
 
-	it("有底层错误时追加 detail，空白 detail 视为没有", () => {
-		expect(failureCardText("model_error", "HTTP 429")).toContain("底层错误：HTTP 429");
+	it("有错误详情时追加 detail，空白 detail 视为没有", () => {
+		expect(failureCardText("model_error", "HTTP 429")).toContain("错误详情：HTTP 429");
 		expect(failureCardText("model_error", "   ")).toBe("本次回答失败：模型请求出错。");
 		expect(failureCardText("model_error", "")).toBe("本次回答失败：模型请求出错。");
 	});
