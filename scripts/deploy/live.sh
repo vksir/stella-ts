@@ -298,6 +298,7 @@ rollback() {
 		restore_path "$BACKUP_PATH/skills" "$APP_DIR/skills"
 		restore_path "$BACKUP_PATH/package.json" "$APP_DIR/package.json"
 		restore_path "$BACKUP_PATH/package-lock.json" "$APP_DIR/package-lock.json"
+		restore_path "$BACKUP_PATH/server-package.json" "$APP_DIR/server/package.json"
 	fi
 	if [ -d "$APP_DIR/node_modules.old" ]; then
 		rm -rf "$APP_DIR/node_modules"
@@ -386,6 +387,7 @@ cp -a server/dist "$STAGE/server-dist"
 cp -a web/dist "$STAGE/web-dist"
 cp -a skills "$STAGE/skills"
 cp package.json package-lock.json "$STAGE/"
+cp server/package.json "$STAGE/server-package.json"
 
 step "备份 /app 当前产物"
 BACKUP_PATH="$BACKUP_DIR/$TS"
@@ -395,6 +397,7 @@ mkdir -p "$BACKUP_PATH"
 [ -e "$APP_DIR/skills" ] && cp -a "$APP_DIR/skills" "$BACKUP_PATH/skills"
 [ -e "$APP_DIR/package.json" ] && cp -a "$APP_DIR/package.json" "$BACKUP_PATH/package.json"
 [ -e "$APP_DIR/package-lock.json" ] && cp -a "$APP_DIR/package-lock.json" "$BACKUP_PATH/package-lock.json"
+[ -e "$APP_DIR/server/package.json" ] && cp -a "$APP_DIR/server/package.json" "$BACKUP_PATH/server-package.json"
 echo "备份：$BACKUP_PATH"
 
 step "替换 /app 产物"
@@ -412,6 +415,8 @@ swap_dir "$STAGE/web-dist" "$APP_DIR/web/dist" || fail "替换 web/dist 失败"
 swap_dir "$STAGE/skills" "$APP_DIR/skills" || fail "替换 skills 失败"
 swap_file "$STAGE/package.json" "$APP_DIR/package.json" || fail "替换 package.json 失败"
 swap_file "$STAGE/package-lock.json" "$APP_DIR/package-lock.json" || fail "替换 package-lock.json 失败"
+# 工作区清单也要换：/app 里 `npm ci` 会连 server/package.json 一起校验锁文件。
+swap_file "$STAGE/server-package.json" "$APP_DIR/server/package.json" || fail "替换 server/package.json 失败"
 
 step "重启 node"
 restart_node || fail "node 未按预期重启"
