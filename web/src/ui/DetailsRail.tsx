@@ -13,6 +13,7 @@ import { CloseIcon } from "./icons";
 import { useApp, useFlowKeys } from "./hooks";
 import { displayBaseName, formatFull, relativeTime, timeOf } from "./format";
 import { initialOf, presetOf, tintFor } from "./preset";
+import { thinkingLevelLabel } from "../store/thinking";
 
 function formatTokens(value: number): string {
 	if (value < 1_000) return String(Math.round(value));
@@ -188,6 +189,10 @@ export function DetailsRail({ onClose }: { onClose: () => void }): ReactNode {
 					<div className="info-row">
 						<span>模型</span>
 						<span>{model === null ? "—" : store.displayNameOf(model)}</span>
+					</div>
+					<div className="info-row">
+						<span>思考强度</span>
+						<span>{thinkingLevelLabel(app.workspace?.thinkingLevel)}</span>
 					</div>
 					<div className="info-row">
 						<span>预设</span>

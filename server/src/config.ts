@@ -63,6 +63,12 @@ export interface StellaConfig {
 	readonly httpsConfigured: boolean;
 	/** 前端构建产物目录（`STELLA_WEB_DIST`，默认 `../web/dist`，相对进程 cwd）。 */
 	readonly webDist: string;
+	/**
+	 * 客户端安装包目录（`STELLA_DOWNLOADS_DIR`，默认 `../downloads`，相对进程 cwd）。
+	 * 安卓版放在 `<downloadsDir>/android/latest.json` + APK，`npm run build:apk` 生成、
+	 * `deploy.sh` 同步进容器；目录不存在时下载入口显示「暂未提供」。
+	 */
+	readonly downloadsDir: string;
 	/** faux 模式的流式速率（tokens/s），用于演示/测试排队与停止；不配则瞬时完成。 */
 	readonly fauxRate?: number;
 	/**
@@ -85,6 +91,12 @@ export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_TRUSTED_PROXIES = ["127.0.0.1", "::1"] as const;
 /** 前端构建产物默认位置（相对进程 cwd；`npm start` 的 cwd 是 server/）。 */
 export const DEFAULT_WEB_DIST = "../web/dist";
+/**
+ * 客户端安装包默认位置：仓库根的 `downloads/`。相对本模块解析（`server/src/` 与
+ * `server/dist/` 都在 `server/` 下一层，`../../downloads` 两者都指回仓库根 / 容器 `/app`），
+ * 因此不随进程 cwd 变（容器里的 node 以 `/app` 为 cwd，不是 `/app/server`）。
+ */
+export const DEFAULT_DOWNLOADS_DIR = resolve(import.meta.dirname, "../../downloads");
 /**
  * 内置技能目录默认位置：仓库根的 `skills/`。相对本模块解析（`server/src/` 与 `server/dist/`
  * 都在 `server/` 下一层，`../../skills` 两者都指回仓库根），因此不随进程 cwd 变
@@ -168,6 +180,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): StellaConfig {
 		httpsRequired,
 		httpsConfigured,
 		webDist: resolve(env.STELLA_WEB_DIST?.trim() || DEFAULT_WEB_DIST),
+		downloadsDir: resolve(env.STELLA_DOWNLOADS_DIR?.trim() || DEFAULT_DOWNLOADS_DIR),
 		...(Number.isFinite(fauxRate) && fauxRate > 0 ? { fauxRate } : {}),
 		entryWindow: Number.isInteger(rawWindow) ? Math.min(400, Math.max(4, rawWindow)) : DEFAULT_ENTRY_WINDOW,
 	};

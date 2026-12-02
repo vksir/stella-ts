@@ -158,3 +158,6 @@ shots/
 # 本地工作区（议题/草稿/参照物，不入库）
 .scratch/
 .agents
+
+# 构建产物：安卓安装包与服务端下载清单（deploy 时同步进容器）
+/downloads

@@ -16,7 +16,7 @@ Stella 现在真的会向 provider 请求模型的推理文本，并在对话流
 ## Decision
 
 - **服务端默认开中等思考**：内置标准预设 `STANDARD_PRESET` 带 `thinkingLevel: "medium"`，因此 `DEFAULT_RUNTIME_CONFIG` 与 `resolveRuntimeConfig(undefined)` 一致；没有配置文件的部署也直接有思考内容。
-- **思考等级按预设配置，可关**：`PresetDefinition` 新增可选 `thinkingLevel`，合法值为 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（pi-ai `ModelThinkingLevel`）。缺省 = 不指定，按 pi-durable 的 `"off"` 处理；显式写 `"off"` = 关闭。与预设的其它能力一样，它在**创建会话时**解析进 `pi.agent`，之后改预设只影响新会话。
+- **思考等级按预设配置，可关**：`PresetDefinition` 新增可选 `thinkingLevel`，合法值为 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（pi-ai `ModelThinkingLevel`）。缺省 = 不指定，按 pi-durable 的 `"off"` 处理；显式写 `"off"` = 关闭。与预设的其它能力一样，它在**创建会话时**解析进 `pi.agent`，之后改预设只影响新会话。（会话内手动切换见 [ADR-0023](0023-in-session-thinking-level-and-provider-label.md)：预设仍是初值，不再要求为了改等级而新建会话。）
 - **非法值只忽略该字段**：`readPreset` 校验失败时打印中文警告并丢掉 `thinkingLevel`，预设的其余能力照旧生效——与 `skills` 的容错风格一致，不让一个拼错的等级把整个预设拖掉。
 - **思考块只做折叠展示，不改上下文语义**：思考块本来就随条目存储、并作为 assistant 消息的一部分回传 provider；Stella 只是把它在 UI 里折叠在前面，不参与「正文」的 Markdown 增量渲染，也不改变提交 / 排队 / 插话 / 压缩的语义。折叠是表现层决定，不是数据层决定。
 - **术语进 GLOSSARY**：「思考块」与「思考等级」两条词条固定用词，避免正文里出现「推理文本」「reasoning」「思维链」等混用。

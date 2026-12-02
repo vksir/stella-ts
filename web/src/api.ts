@@ -103,6 +103,75 @@ export function updatePresetSkills(presetId: string, skills: string[] | null): P
 	return putJson<{ ok: true }>(`/api/presets/${encodeURIComponent(presetId)}/skills`, { skills }).then(() => undefined);
 }
 
+/** 安卓版清单：服务端 `/api/app/info` 的 android 字段。 */
+export interface AndroidReleaseInfo {
+	versionName: string;
+	versionCode: number;
+	sizeBytes: number;
+	sha256: string;
+	builtAt: string;
+	downloadPath: string;
+}
+
+export interface AppInfo {
+	/** 服务端版本（仓库根 package.json）。 */
+	version: string;
+	/** 服务端没有放 APK 时为 null。 */
+	android: AndroidReleaseInfo | null;
+}
+
+/** 版本信息：设置菜单的「关于」与安卓下载入口用。 */
+export function fetchAppInfo(): Promise<AppInfo> {
+	return fetchJson<AppInfo>("/api/app/info");
+}
+
+/**
+ * 下载安卓版 APK（带登录票据），完成后交给浏览器保存。
+ *
+ * 下载链接在鉴权后的 `/api` 上，不能直接塞进 `<a href>`；用 fetch 读流后再造 blob 下载，
+ * 顺带按 Content-Length 回调进度。onProgress 的 total 未知时为 0。
+ */
+export async function downloadAndroidApk(
+	release: AndroidReleaseInfo,
+	onProgress?: (received: number, total: number) => void,
+): Promise<void> {
+	const response = await fetch(release.downloadPath, withAuth());
+	if (response.status === 401) notifyUnauthorized();
+	if (!response.ok) {
+		const body = (await response.json().catch(() => ({}))) as { error?: string };
+		throw new Error(body.error ?? `下载失败（${response.status}）`);
+	}
+	const header = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+	const total = Number.isFinite(header) && header > 0 ? header : release.sizeBytes;
+	const reader = response.body?.getReader();
+	const chunks: Uint8Array[] = [];
+	let received = 0;
+	if (reader === undefined) {
+		const buffer = new Uint8Array(await response.arrayBuffer());
+		chunks.push(buffer);
+		onProgress?.(buffer.byteLength, total);
+	} else {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value === undefined) continue;
+			chunks.push(value);
+			received += value.byteLength;
+			onProgress?.(received, total);
+		}
+	}
+	const blob = new Blob(chunks as BlobPart[], { type: "application/vnd.android.package-archive" });
+	const url = URL.createObjectURL(blob);
+	const anchor = document.createElement("a");
+	anchor.href = url;
+	anchor.download = `stella-android-${release.versionName}.apk`;
+	document.body.append(anchor);
+	anchor.click();
+	anchor.remove();
+	// Safari 需要 URL 在点击后存活一会儿；10 秒足够大文件开始写盘。
+	window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export function postJson<T>(url: string, body: unknown): Promise<T> {
 	return fetchJson<T>(url, {
 		method: "POST",

@@ -332,10 +332,33 @@ html[data-theme="dark"] .composer:focus-within {
 }
 
 .model-label {
-	display: block;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
+}
+
+.model-id {
+	min-width: 0;
+	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+/* 思考强度跟在模型名后面：只有一两个字，一整块都不可让位。
+   让 provider/modelId 去省略（它本来就有省略号），否则这里被挤到半个字，
+   既读不出来也难看。 */
+.model-sep {
+	flex: none;
+	color: var(--ink-5);
+}
+
+.model-effort {
+	flex: none;
+	white-space: nowrap;
+	color: var(--ink-4);
+	font-size: 12px;
 }
 
 .model-caret {
@@ -364,11 +387,112 @@ html[data-theme="dark"] .composer:focus-within {
 	box-shadow: var(--shadow-panel);
 }
 
+/* 根页两行：模型 / 思考强度（dsh 的两级菜单）。 */
+.model-cell {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	height: 34px;
+	padding: 0 8px;
+	border-radius: 7px;
+	color: var(--ink-2);
+	font-size: 13px;
+	text-align: left;
+}
+
+.model-cell:hover {
+	background: var(--surface-hover);
+}
+
+.model-cell:focus-visible {
+	outline: none;
+	background: var(--surface-hover);
+}
+
+.model-cell-label {
+	flex: none;
+	white-space: nowrap;
+}
+
+.model-cell-value {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-align: right;
+	color: var(--ink-4);
+}
+
+.model-cell svg {
+	flex: none;
+	color: var(--ink-5);
+}
+
+.model-menu-note {
+	margin: 4px 8px 2px;
+	color: var(--ink-4);
+	font-size: 11px;
+	line-height: 16px;
+}
+
+/* 下钻面板头部：返回按钮 + 面板名。 */
+.model-pane-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 4px 4px;
+}
+
+.model-back {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	flex: none;
+	border-radius: 6px;
+	color: var(--ink-4);
+}
+
+.model-back:hover {
+	background: var(--surface-hover);
+	color: var(--ink-2);
+}
+
+.model-back:focus-visible {
+	outline: none;
+	background: var(--surface-hover);
+	color: var(--ink-2);
+}
+
+.model-back svg {
+	transform: rotate(180deg);
+}
+
+.model-pane-title {
+	color: var(--ink-3);
+	font-size: 12px;
+	font-weight: 500;
+}
+
 .model-group-label {
 	padding: 8px 8px 4px;
 	color: var(--ink-4);
 	font-size: 11px;
 	font-weight: 500;
+}
+
+/* 分组标题后面的 provider id：与显示名不完全一样时补一个小的标识，避免同名 provider 搞混。 */
+.model-group-id {
+	margin-left: 6px;
+	color: var(--ink-5);
+	font-weight: 400;
+}
+
+.model-items {
+	display: flex;
+	flex-direction: column;
 }
 
 .model-item {
@@ -382,8 +506,21 @@ html[data-theme="dark"] .composer:focus-within {
 	background: var(--surface-hover);
 }
 
+/* 键盘焦点与悬停同一种底色：行内可能有两个按钮（模型名 / 收藏星），用整行表达。 */
+.model-item:focus-within {
+	background: var(--surface-hover);
+}
+
+.model-item-name:focus-visible {
+	outline: none;
+}
+
 .model-item-name {
 	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
 	min-width: 0;
 	height: 32px;
 	padding: 0 8px;
@@ -393,7 +530,18 @@ html[data-theme="dark"] .composer:focus-within {
 	text-align: left;
 	white-space: nowrap;
 	overflow: hidden;
+}
+
+.model-item-text {
+	min-width: 0;
+	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-item-name svg {
+	flex: none;
+	color: var(--accent);
 }
 
 .model-item.is-current .model-item-name {

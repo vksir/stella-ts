@@ -23,6 +23,7 @@ import {
 	type ModelMessage,
 	type PresetsResponse,
 	type SseView,
+	type ThinkingLevel,
 	type ToolResultMessage,
 	type UsageDoc,
 	type WorkspaceSettings,
@@ -40,6 +41,7 @@ import {
 	resultText,
 } from "../api";
 import { failureCardText, noticeForEntry, skillFromToolCall, stoppedText, summarizeToolCall } from "./labels";
+import { thinkingLevelLabel } from "./thinking";
 import { isHeroEmpty } from "./hero-empty";
 import { type CommandSpec, parseCommand } from "./commands";
 import {
@@ -1745,15 +1747,41 @@ export class AppStore {
 		const modelId = key.slice(slash + 1);
 		try {
 			const result = await putJson<{ model: ModelRefPayload | null }>(`/api/conversations/${id}/model`, { provider, modelId });
-			const workspace = this.app.get().workspace;
-			if (workspace !== undefined) {
-				const next = { ...workspace, model: result.model };
-				this.patchApp({ workspace: next });
-				if (this.app.get().conversationId === id) this.settingsCache.set(id, next);
+			// 迟到响应不能写进另一个会话的界面（设置缓存可以等下次切换再拉）。
+			if (this.app.get().conversationId === id) {
+				const workspace = this.app.get().workspace;
+				if (workspace !== undefined) {
+					const next = { ...workspace, model: result.model };
+					this.patchApp({ workspace: next });
+					this.settingsCache.set(id, next);
+				}
 			}
 			if (result.model !== null) {
 				this.showToast(`模型已切换：${this.displayNameOf(result.model)}，对下一条消息生效。`);
 			}
+		} catch (error) {
+			this.showError(error);
+		}
+	}
+
+	/** 切换会话的思考强度：configure({ thinkingLevel }) 在服务端写入 pi.agent。 */
+	async switchThinkingLevel(level: ThinkingLevel): Promise<void> {
+		const id = this.app.get().conversationId;
+		if (id === undefined) return;
+		try {
+			const result = await putJson<{ thinkingLevel: ThinkingLevel }>(`/api/conversations/${id}/thinking`, {
+				thinkingLevel: level,
+			});
+			// 迟到响应不能写进另一个会话的界面。
+			if (this.app.get().conversationId === id) {
+				const workspace = this.app.get().workspace;
+				if (workspace !== undefined) {
+					const next = { ...workspace, thinkingLevel: result.thinkingLevel };
+					this.patchApp({ workspace: next });
+					this.settingsCache.set(id, next);
+				}
+			}
+			this.showToast(`思考强度已切换：${thinkingLevelLabel(result.thinkingLevel)}，对下一条消息生效。`);
 		} catch (error) {
 			this.showError(error);
 		}

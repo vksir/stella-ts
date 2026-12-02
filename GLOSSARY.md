@@ -140,7 +140,7 @@ _Avoid_: 推理文本、思维链、思维过程、reasoning、thinking（指实
 _Avoid_: 技能行、技能气泡、附件
 
 **思考等级**:
-会话 agent 的 `thinkingLevel`，创建会话时由预设决定（内置标准预设为 `medium`，缺省即 `off`），控制是否向 provider 请求 reasoning。已有会话保留创建时的值，改预设只影响新会话。
+会话 agent 的 `thinkingLevel`，控制是否向 provider 请求 reasoning。新会话由预设决定初值（内置标准预设为 `medium`，缺省即 `off`），之后可在 composer 的模型菜单里按会话切换（`PUT /api/conversations/:id/thinking`），对下一条消息生效。服务端不做模型支持度特判，不支持的等级由 provider 自行降级（ADR-0007、ADR-0023）。
 _Avoid_: 推理等级、思考深度、effort（指实现时可用）
 
 **子代理**:
@@ -170,6 +170,23 @@ _Avoid_: 草稿、收件箱、pending（指实现时可用）
 **采集**:
 在手机上从其它应用获取支付信息的能力（通知监听、无障碍服务、短信）。属于 Android 专属能力，未实现；规则（包名 + 文本匹配 + 金额提取）将来由服务端下发，手机端不硬编码。
 _Avoid_: 抓取、爬取、监控、hook
+
+## 运行与部署
+
+**持久区**:
+宿主上挂进容器的可写目录，容器重建后内容仍在。线上是两个通用目录：`home`（`/opt/stella/home` →
+`/root`，登录态与工具配置）与 `shared`（`/opt/stella/shared` → `/shared`，仓库、日志、备份）。
+_Avoid_: 数据卷、volume（指 Docker 实现时可用）、挂载目录
+
+**自部署**:
+Stella 在容器内拉取自己的仓库、安装依赖、构建、替换 `/app` 产物并重启 node 的流程。入口守护
+负责拉起新 node；部署脚本用独立会话运行，不随 node 退出。与「本机编译后推产物」相对。
+_Avoid_: 热更新（不是热更新）、自动发布、CI/CD（这里没有外部流水线）
+
+**部署状态**:
+`/shared/run/deploy-status.json` 里的最近一次自部署结果：`running` / `success` / `failed`，
+带提交号、步骤、日志与错误。并发部署由 `/shared/run/deploy.lock` 挡住。
+_Avoid_: 部署日志（日志是另一个文件）、构建状态
 
 ## 准入
 

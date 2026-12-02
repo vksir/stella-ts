@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# 稳定入口：/shared/bin/stella-deploy（宿主 /opt/stella/shared/bin/stella-deploy）。
+# 实际逻辑在仓库的 scripts/deploy/live.sh；仓库位置可用 STELLA_REPO_DIR 覆盖。
+set -euo pipefail
+
+if [ -f /.dockerenv ]; then
+	SHARED=/shared
+else
+	SHARED=/opt/stella/shared
+fi
+REPO=${STELLA_REPO_DIR:-$SHARED/repo/stella-ts}
+
+if [ ! -d "$REPO/.git" ]; then
+	echo "找不到仓库：$REPO" >&2
+	echo "先配置 GitHub 权限并克隆：bash $SHARED/bin/setup-github.sh" >&2
+	exit 2
+fi
+
+exec bash "$REPO/scripts/deploy/live.sh" "$@"

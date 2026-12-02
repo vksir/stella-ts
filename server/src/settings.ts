@@ -44,7 +44,15 @@ export interface PresetDefinition {
 }
 
 /** `thinkingLevel` 的合法值，与 pi-ai `ModelThinkingLevel` 一致。 */
-const THINKING_LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+export const THINKING_LEVELS: readonly ModelThinkingLevel[] = [
+	"off",
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+];
 
 /** 配置文件解析后的生效值。 */
 export interface StellaRuntimeConfig {

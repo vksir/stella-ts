@@ -410,7 +410,7 @@ if (!releaseMode) {
 console.log(`
 ────────────────────────────────────────
  服务端地址： http://127.0.0.1:${STELLA_PORT}
- 登录密钥：   ${token === TOKEN ? TOKEN : "见仓库根 .env 的 STELLA_TOKEN"}
+ 登录密钥：   ${token === TOKEN ? TOKEN : "见仓库根 .env"}
  ${releaseMode
 		? "release 包禁止明文 HTTP：上面的 http 地址会被拒绝，需要 HTTPS 反代。"
 		: "改 mobile/src 会自动热更新。改了原生依赖才需要 --reinstall。"}

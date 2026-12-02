@@ -45,13 +45,15 @@ interface SettingsResponse {
 	readonly cwd: string;
 	readonly custom: boolean;
 	readonly model: ModelRefPayload | null;
+	readonly thinkingLevel: string;
 }
 
-/** 回答条目的消息（pi.assistant 的 model[0]）：携带模型元数据 provider/model。 */
+/** 回答条目的消息（pi.assistant 的 model[0]）：携带模型元数据 provider/model 与本次思考强度。 */
 interface AssistantMessagePayload {
 	readonly role: string;
 	readonly provider?: string;
 	readonly model?: string;
+	readonly thinkingLevel?: string;
 	readonly content?: unknown;
 }
 
@@ -120,6 +122,18 @@ describe("模型列表 + 切换 + 默认模型回落", () => {
 		body: unknown,
 	): Promise<Response> {
 		return app.request(`/api/conversations/${id}/model`, {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	}
+
+	async function putThinking(
+		app: ReturnType<typeof createApp>,
+		id: number,
+		body: unknown,
+	): Promise<Response> {
+		return app.request(`/api/conversations/${id}/thinking`, {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(body),
@@ -252,6 +266,49 @@ describe("模型列表 + 切换 + 默认模型回落", () => {
 		expect(badBody.status).toBe(400);
 
 		expect((await getSettings(app, id)).model).toEqual({ provider: "faux", modelId: "faux-1" });
+	});
+
+	it("切换思考强度：PUT /thinking 写入 pi.agent，settings 与下一次回答都反映；非法值 400 且不改", async () => {
+		const app = createApp(stella);
+		const id = await newConversation(app);
+
+		// 标准预设创建时写入 medium；off 也是合法值，不能被当成「没传」拒绝掉。
+		expect((await getSettings(app, id)).thinkingLevel).toBe("medium");
+
+		const put = await putThinking(app, id, { thinkingLevel: "high" });
+		expect(put.status).toBe(200);
+		expect(((await put.json()) as { thinkingLevel: string }).thinkingLevel).toBe("high");
+		expect((await getSettings(app, id)).thinkingLevel).toBe("high");
+
+		// 下一条回答记录本次请求的思考强度：configure 对生成立即生效。
+		const posted = await app.request(`/api/conversations/${id}/messages`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: "换个思考强度回答我" }),
+		});
+		expect(posted.status).toBe(202);
+		const events = await readSse(await app.request(`/api/conversations/${id}/events`));
+		const withAnswer = await waitForView(events, (view) =>
+			view.entries.some((entry) => entry.kind === "pi.assistant"),
+		);
+		const answer = withAnswer.entries.find((entry) => entry.kind === "pi.assistant");
+		expect(answer?.model?.[0]?.thinkingLevel).toBe("high");
+
+		expect((await putThinking(app, id, { thinkingLevel: "off" })).status).toBe(200);
+		expect((await getSettings(app, id)).thinkingLevel).toBe("off");
+
+		const invalid = await putThinking(app, id, { thinkingLevel: "extreme" });
+		expect(invalid.status).toBe(400);
+		expect(((await invalid.json()) as { error: string }).error).toContain("thinkingLevel");
+		expect((await putThinking(app, id, { mode: "high" })).status).toBe(400);
+		expect((await getSettings(app, id)).thinkingLevel).toBe("off");
+
+		// 空白会话被复用时只重新解析能力/技能，不重置用户调过的思考强度（同 model / cwd）。
+		const blankId = await newConversation(app);
+		expect((await putThinking(app, blankId, { thinkingLevel: "max" })).status).toBe(200);
+		const reused = await app.request(`/api/conversations/${blankId}/reuse`, { method: "POST" });
+		expect(reused.status).toBe(200);
+		expect((await getSettings(app, blankId)).thinkingLevel).toBe("max");
 	});
 
 	it("默认模型回落：provider 未装回落第一个已装 provider，modelId 缺目录回落该 provider 第一个模型", () => {

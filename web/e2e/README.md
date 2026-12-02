@@ -117,6 +117,27 @@ faux 模式（`STELLA_FAUX=1`）即可跑，不需要真实模型；但**必须�
 `STELLA_E2E_URL`、`STELLA_E2E_TOKEN`（缺省读仓库根 `.env` 的 `STELLA_TOKEN`）、`STELLA_E2E_TIMEOUT_MS`。
 用例会新建会话，结束后通过 API 删除；截图在 `shots/e2e-session-switch/`（`shots/` 已 gitignore）。
 
+## 思考强度与 provider 显示（`thinking-level.e2e.mjs`）
+
+验证 composer 模型位的思考强度控制与 provider 名称：
+
+1. 模型位显示 `provider/modelId · 思考强度`（provider 前缀必须在，不能只有模型友好名）；
+2. 点开是两级菜单：根页「模型 / 思考强度」，根页模型值与模型位一致；
+3. 思考强度面板列出七档（关闭 / 极低 / 低 / 中 / 高 / 极高 / 最高），当前档有勾选；
+4. 选一个与当前不同的档（新部署下是「高」，重复跑时目标会换成「低」）后菜单收起、
+   模型位立刻更新，服务端 settings 的 `thinkingLevel` 与目标档一致；
+5. 刷新页面后仍是目标档——设置来自服务端，不是前端临时状态。
+
+### 运行
+
+```bash
+npm run test:e2e:thinking-level
+```
+
+faux 模式（`STELLA_FAUX=1`）即可跑，不需要真实模型。可选环境变量与其他用例相同：
+`STELLA_E2E_URL`、`STELLA_E2E_TOKEN`（缺省读仓库根 `.env` 的 `STELLA_TOKEN`）、`STELLA_E2E_TIMEOUT_MS`。
+用例会新建会话，结束后通过 API 删除；截图在 `shots/e2e-thinking-level/`（`shots/` 已 gitignore）。
+
 ## 页脚速率（`rate.e2e.mjs`）
 
 验证输入卡下方页脚里的速率读数：

@@ -233,6 +233,14 @@ export interface ConversationSummary {
 	blank?: boolean;
 }
 
+/**
+ * 思考强度（pi-ai `ModelThinkingLevel`）：从关到最高，顺序即强弱顺序。
+ * 服务端不做模型特判（ADR-0007）：不支持某等级的模型由 provider 自行降级。
+ */
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
 /** GET/PUT 会话设置的响应体：cwd 为当前生效值，defaultWorkspace 为服务端默认工作区。 */
 export interface WorkspaceSettings {
 	cwd: string;
@@ -240,6 +248,8 @@ export interface WorkspaceSettings {
 	custom: boolean;
 	model: ModelRefPayload | null;
 	preset: string | null;
+	/** 会话当前的思考强度（`pi.agent.thinkingLevel`；旧数据缺省时服务端按 off 给出）。 */
+	thinkingLevel: ThinkingLevel;
 }
 
 /** 服务端目录探测的一行：子目录、面包屑或快捷位置。 */

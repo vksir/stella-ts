@@ -2,7 +2,8 @@
  * 左侧抽屉：手机上的唯一导航层。
  *
  * 结构自上而下：品牌 → 新会话 / 记账两个动作 → 分割线 → 列表头（标题 + 筛选 + 搜索）
- * → 会话列表 → 退出。筛选和搜索都收进图标，不再是常驻的表单行。
+ * → 会话列表 → 设置（退出 / 检查更新 / 关于都在设置页）。筛选和搜索都收进图标，
+ * 不再是常驻的表单行。
  */
 import { useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -21,7 +22,7 @@ interface Props {
 	readonly onSection: (section: AppView) => void;
 	readonly onOpen: (id: number) => void;
 	readonly onCreate: () => void;
-	readonly onLogout: () => void;
+	readonly onOpenSettings: () => void;
 	readonly onArchive: (ids: readonly number[]) => void;
 	readonly onDelete: (ids: readonly number[]) => void;
 }
@@ -47,7 +48,7 @@ export function SessionList({
 	onOpen,
 	onCreate,
 	baseUrl,
-	onLogout,
+	onOpenSettings,
 	onArchive,
 	onDelete,
 }: Props): React.ReactElement {
@@ -315,8 +316,8 @@ export function SessionList({
 				</View>
 			) : (
 				<View style={styles.foot}>
-					<Pressable onPress={onLogout} style={styles.logout} hitSlop={6}>
-						<Text style={styles.logoutText}>退出登录</Text>
+					<Pressable onPress={onOpenSettings} style={styles.logout} hitSlop={6}>
+						<Text style={styles.logoutText}>设置</Text>
 					</Pressable>
 				</View>
 			)}

@@ -18,7 +18,6 @@ import {
 	type ArchiveFilter,
 } from "../store/session-filter";
 import { sessionState } from "../store/session-status";
-import { cycleTheme, loadThemePref } from "../theme";
 import {
 	ArchiveIcon,
 	CheckIcon,
@@ -26,17 +25,13 @@ import {
 	FilterIcon,
 	FolderIcon,
 	FolderPlusIcon,
-	LogoutIcon,
 	MenuIcon,
-	MoonIcon,
 	PanelCollapseIcon,
 	PanelIcon,
 	SearchIcon,
 	SessionWorkingIcon,
 	SkillIcon,
 	StarIcon,
-	SunIcon,
-	SystemIcon,
 	TrashIcon,
 	UnarchiveIcon,
 } from "./icons";
@@ -45,6 +40,7 @@ import { ChatFlow } from "./ChatFlow";
 import { ContextView } from "./ContextView";
 import { DetailsRail } from "./DetailsRail";
 import { LoginGate } from "./LoginGate";
+import { SettingsMenu } from "./SettingsMenu";
 import { SkillsPanel } from "./SkillsPanel";
 import { useApp, useMedia } from "./hooks";
 import { displayBaseName, relativeTime, timeOf } from "./format";
@@ -221,7 +217,6 @@ const Sidebar = memo(function Sidebar({
 	onOpenSkills: () => void;
 }): ReactNode {
 	const app = useApp();
-	const [themePref, setThemePref] = useState(loadThemePref);
 	const [query, setQuery] = useState("");
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [newPreset, setNewPreset] = useState(() => store.lastPreset());
@@ -244,8 +239,6 @@ const Sidebar = memo(function Sidebar({
 		return ids;
 	}, [app.runningSessions, app.busy, app.conversationId]);
 	const unread = useMemo(() => new Set(app.unreadSessions), [app.unreadSessions]);
-	const themeTitle =
-		themePref === "light" ? "主题：浅色" : themePref === "dark" ? "主题：深色" : "主题：跟随系统";
 
 	// 切换会话 / 打开抽屉后把当前行滚进可视区（列表很长时否则看不到高亮）
 	useEffect(() => {
@@ -613,22 +606,7 @@ const Sidebar = memo(function Sidebar({
 								</small>
 							</span>
 							<span className="foot-actions">
-								<button
-									id="theme-toggle"
-									className="icon-btn subtle"
-									type="button"
-									data-pref={themePref}
-									title={`${themeTitle}，点击切换`}
-									aria-label={`${themeTitle}，点击切换`}
-									onClick={() => setThemePref(cycleTheme())}
-								>
-									{themePref === "light" ? <SunIcon /> : themePref === "dark" ? <MoonIcon /> : <SystemIcon />}
-								</button>
-								{app.authRequired && (
-									<button id="logout" className="icon-btn subtle" type="button" title="退出登录" aria-label="退出登录" onClick={() => store.logout()}>
-										<LogoutIcon />
-									</button>
-								)}
+								<SettingsMenu authRequired={app.authRequired} />
 							</span>
 						</div>
 					</div>

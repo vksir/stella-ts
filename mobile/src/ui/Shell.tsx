@@ -13,6 +13,7 @@ import { Composer } from "./Composer";
 import { Drawer } from "./Drawer";
 import { Ledger } from "./Ledger";
 import { SessionList } from "./SessionList";
+import { Settings } from "./Settings";
 
 interface Props {
 	readonly state: AppState;
@@ -35,15 +36,20 @@ export function Shell(props: Props): React.ReactElement {
 	const drawerWidth = Math.min(310, Math.round(screenWidth * 0.86));
 
 	const [sidebar, setSidebar] = useState(false);
+	const [settingsOpen, setSettingsOpen] = useState(false);
 
 	useEffect(() => {
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+			if (settingsOpen) {
+				setSettingsOpen(false);
+				return true;
+			}
 			if (!sidebar) return false;
 			setSidebar(false);
 			return true;
 		});
 		return () => subscription.remove();
-	}, [sidebar]);
+	}, [sidebar, settingsOpen]);
 
 	const current = useMemo(
 		() => state.conversations.find((conversation) => conversation.id === state.currentId),
@@ -120,19 +126,33 @@ export function Shell(props: Props): React.ReactElement {
 						setSidebar(false);
 						onSection("chat");
 					}}
+					onOpenSettings={() => {
+						setSidebar(false);
+						setSettingsOpen(true);
+					}}
 					onCreate={() => {
 						onCreate();
 						setSidebar(false);
 						onSection("chat");
 					}}
-					onLogout={() => {
-						setSidebar(false);
-						onLogout();
-					}}
 					onArchive={onArchive}
 					onDelete={onDelete}
 				/>
 			</Drawer>
+
+			{settingsOpen && (
+				<View style={styles.settingsOverlay}>
+					<Settings
+						theme={theme}
+						baseUrl={state.baseUrl}
+						onClose={() => setSettingsOpen(false)}
+						onLogout={() => {
+							setSettingsOpen(false);
+							onLogout();
+						}}
+					/>
+				</View>
+			)}
 
 		</View>
 	);
@@ -173,6 +193,15 @@ function makeStyles(theme: Theme) {
 			marginHorizontal: 6,
 		},
 		body: { flex: 1, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: p.line },
+		settingsOverlay: {
+			position: "absolute",
+			top: 0,
+			right: 0,
+			bottom: 0,
+			left: 0,
+			zIndex: 30,
+			backgroundColor: p.bg,
+		},
 
 	});
 }

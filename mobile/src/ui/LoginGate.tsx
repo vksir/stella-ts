@@ -3,6 +3,9 @@
  *
  * 与网页版的差别：网页与服务端同源，地址是隐含的；手机必须显式填写
  * （反代 + HTTPS 的对外地址），所以地址也在这里输入并记住。
+ *
+ * 登录页公网可访问，页面上不写字密钥存在哪里（`.env` / `STELLA_TOKEN` 一律不出现），
+ * 也不给任何“密钥是什么”的提示：输入框只叫「登录密钥」。
  */
 import { useEffect, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -64,7 +67,7 @@ export function LoginGate({ theme, baseUrl, error, onSubmit }: Props): React.Rea
 						style={styles.input}
 						value={key}
 						onChangeText={setKey}
-						placeholder="STELLA_TOKEN"
+						placeholder="登录密钥"
 						placeholderTextColor={theme.palette.ink5}
 						secureTextEntry
 						autoCapitalize="none"
@@ -81,10 +84,6 @@ export function LoginGate({ theme, baseUrl, error, onSubmit }: Props): React.Rea
 					>
 						{busy ? <ActivityIndicator size="small" color={theme.palette.onAccent} /> : <Text style={styles.buttonText}>连接</Text>}
 					</Pressable>
-
-					<Text style={styles.note}>
-						地址填反向代理的 HTTPS 地址；密钥即服务端 .env 里的 STELLA_TOKEN。
-					</Text>
 				</View>
 			</ScrollView>
 		</KeyboardAvoidingView>
@@ -121,6 +120,5 @@ function makeStyles(theme: Theme) {
 		},
 		buttonDisabled: { opacity: 0.6 },
 		buttonText: { color: p.onAccent, fontSize: theme.size.base, fontWeight: "600", letterSpacing: 0.4 },
-		note: { color: p.ink5, fontSize: theme.size.xs, lineHeight: 18, marginTop: 18, letterSpacing: 0.2 },
 	});
 }

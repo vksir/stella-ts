@@ -31,6 +31,8 @@ npm run build
 npm start          # node server/dist/main.js，同时伺服 web/dist，打开 http://localhost:5810
 ```
 
+线上部署（本机推产物 / 服务器 git pull 自部署）见 [`scripts/deploy/README.md`](scripts/deploy/README.md)。
+
 ### 免 key 体验（faux 模式）
 
 没有 API key 也能体验页面与消息流程：
@@ -348,7 +350,7 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
 - **预设**：创建会话时从侧栏选择（配置文件可新增），能力解析进 `pi.agent` 后显示为 composer 的只读 chip。
 - **上下文/花费**：composer 的上下文环与右侧详情栏都显示占用（优先 provider usage，缺失时启发式估算），点开看系统/工具/消息分解与累计 token/成本。
 - **工具**：`read`/`write`/`edit`/`bash`（read 带图片处理器）、`codemode`（QuickJS 沙箱，脚本调用工具）、`subagent`（前台子代理，子会话拥有独立上下文）；经 `NodeExecutionEnv` 在会话工作目录直接执行（服务端执行、无沙箱，见 ADR）。`StellaGuard` 只拦毁灭性命令，能力边界由预设负责。新会话工作目录缺省为默认工作区 `data/workspace`。
-- **技能**：两个目录合并扫描——内置 `skills/`（随代码发布，自带 `create-skill`、`bilibili`）与用户 `data/skills/`；name/description 被渲染进系统提示，正文由模型 `read` 按需读取；重名不允许（保留先扫到的，创建会话时警告）；清单在创建会话时定格进会话文档，目录变化只影响新会话（ADR-0005、ADR-0008）。
+- **技能**：两个目录合并扫描——内置 `skills/`（随代码发布，自带 `create-skill`、`bilibili`、`self-deploy`）与用户 `data/skills/`；name/description 被渲染进系统提示，正文由模型 `read` 按需读取；重名不允许（保留先扫到的，创建会话时警告）；清单在创建会话时定格进会话文档，目录变化只影响新会话（ADR-0005、ADR-0008）。
 - **人设**：英语 section（万用日常型助手、回复跟随用户语言），不偏向编程。
 - **持久化**：`data/stella.sqlite`（`node:sqlite`）；重启后 `harness.resume()` 续跑未完成的运行。
 - **前端渲染内核**（参考 DeepSeek Harness，见 ADR-0003）：React 18 + 自研 store（`useSyncExternalStore`，不引状态管理库/组件库/Tailwind）。
@@ -356,7 +358,7 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
   - Markdown 走**冻结块增量解析**（`mdast-util-from-markdown` + GFM，末尾 2 块之外冻结），每 chunk 只重 parse 尾部切片；React key 取块源文本起始偏移，跨冻结边界不 remount。
   - 流式更新走 rAF 合帧（一帧至多一次）；受控输入同步通知，textarea 不跳光标。
   - 代码高亮用 shiki（JS 正则引擎、无 WASM），按需动态加载（主包 ~300KB）；落定整块高亮，流式中走 `StreamingHighlightSession`（行级缓存 + grammar 状态续接）。
-  - 观感层为 `style.css` 入口 + `styles/` 拆分（现代中性 token：白 / 冷灰 / `#4176e6` 强调蓝，见 ADR-0009）：三栏布局（280px 侧栏 / `clamp(680px, 64cqw, 920px)` 对话列 / 360px 详情栏），<1280px 详情变抽屉、<900px 侧栏变抽屉；侧栏工作区树、标题 + 模式徽标 + 对话/上下文 Tab、输入区加号/范围/模型 + 统计行均按 dsh 骨架对齐；浅色为验收基准，深色是同一套 token 的石墨黑派生，经 `html[data-theme]` 切换。
+  - 观感层为 `style.css` 入口 + `styles/` 拆分（现代中性 token：白 / 冷灰 / `#4176e6` 强调蓝，见 ADR-0009）：三栏布局（280px 侧栏 / `clamp(680px, 64cqw, 920px)` 对话列 / 360px 详情栏），<1280px 详情变抽屉、<900px 侧栏变抽屉；侧栏工作区树、标题 + 模式徽标 + 对话/上下文 Tab、输入区加号/范围/模型与思考强度 + 统计行均按 dsh 骨架对齐；浅色为验收基准，深色是同一套 token 的石墨黑派生，经 `html[data-theme]` 切换。
   - 字体优先系统 UI 栈（`-apple-system` / `Segoe UI` / `PingFang SC` / `Microsoft YaHei`，与 dsh 一致），自托管 Inter（OFL）作后备西文，Instrument Serif（OFL）仅用于 Stella 字标 / 空状态；不依赖 Google Fonts，离线可用。
 
 测试：`npm test`（313 项，零网络零 key）。
@@ -364,4 +366,4 @@ description: 把散乱的会议记录整理成结构化纪要。需要整理会�
 - **server（131）**：faux provider + MemoryStorage 进程内起 app，验证「POST 消息 → SSE 收到用户条目与回答条目」闭环，以及翻页/`?from=` 续订、排队与错误重试、工作目录工具、服务端目录探测、上下文占用、请求前缀（系统提示词与工具声明）、续跑、压缩、技能扫描与预设白名单/会话快照等契约。
 - **web（182）**：增量 Markdown 冻结块（7）、Markdown 渲染类名契约（13）、转写窗口合并与缺口（10）、节点总线（10）、失败文案与工具摘要（19）、斜杠指令匹配与拦截（21）、流式高亮（12，含真实 shiki）、键盘/输入法判定（4）、主题（5）、思考摘要（12）、登录票据（6）、SSE 解析（8）、会话筛选（14）、工作目录选择器纯逻辑（4）、上下文页展示契约（5）。
 
-E2E：`npm run test:e2e` 用真实浏览器与真实推理模型验证「流式思考正文可见 → 完成后折叠摘要显示文本 → 展开正文可见」；`npm run test:e2e:context` 验证「上下文」页的 Tab 文案、系统提示词与工具参数展开；`npm run test:e2e:fork` 验证轮次末尾的分支入口（只继承到该轮为止、标题递增、两个会话互不污染）；`npm run test:e2e:status` 验证侧栏会话状态（运行中转环 → 未读 → 刷新仍在 → 打开变已读）。用例都会自动删除测试会话；见 [`web/e2e/README.md`](web/e2e/README.md)。
+E2E：`npm run test:e2e` 用真实浏览器与真实推理模型验证「流式思考正文可见 → 完成后折叠摘要显示文本 → 展开正文可见」；`npm run test:e2e:context` 验证「上下文」页的 Tab 文案、系统提示词与工具参数展开；`npm run test:e2e:fork` 验证轮次末尾的分支入口（只继承到该轮为止、标题递增、两个会话互不污染）；`npm run test:e2e:status` 验证侧栏会话状态（运行中转环 → 未读 → 刷新仍在 → 打开变已读）；`npm run test:e2e:thinking-level` 验证模型位的 `provider/modelId · 思考强度`、两级菜单与刷新后的持久化。用例都会自动删除测试会话；见 [`web/e2e/README.md`](web/e2e/README.md)。

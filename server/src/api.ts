@@ -29,17 +29,20 @@
  *   可选 `?from=<条目 ID>`：断线重连时从客户端已持有的最新条目 + 1 开始取窗口
  *   （pi-durable `ConversationWindow.from` / `ConversationTranscript.resume`），只补断线期间的新条目。
  * - POST /api/conversations/:id/stop：停止当前运行（pi-durable 的 conversation.abort）。
- * - GET/PUT /api/conversations/:id/settings：会话工作目录与当前模型。工作目录读取用
+ * - GET/PUT /api/conversations/:id/settings：会话工作目录、当前模型与思考强度。工作目录读取用
  *   conversation.agent()（resolved 值，未设置时为默认工作区）；修改用 conversation.configure()
  *   写入 pi.agent 文档——env 回调在每次工具调用使用时以当前 cwd 构建执行环境，修改立即生效于
  *   后续工具调用，无需重启会话（README「Per-Conversation Agent」）。cwd 传 null 恢复默认工作区。
- *   model 是会话当前模型（resolved；新会话创建时已写入服务端默认模型）。
+ *   model / thinkingLevel 是会话当前值（新会话创建时用服务端默认模型与预设初值）。
  * - GET /api/models：可用模型目录——只含已装 provider 的聊天模型（provider/显示名/modelId），
  *   按装载顺序分组排序；带 ?conversationId= 时给当前会话选中的模型加 selected 标记；
  *   附 defaultModel 与配置的默认模型不可用时的回落信息（defaultModelFallback，前端提示用）。
  * - PUT /api/conversations/:id/model：会话内切换模型，configure({ model }) 写入 pi.agent，
  *   立即生效于下一次生成（README：请求固定的只有发起时 resolve 的 model/prompt/tools）；
  *   provider 未装或 modelId 不在目录时 400 拒绝（generation 对未知模型只会 model_error，提前拦截给中文提示）。
+ * - PUT /api/conversations/:id/thinking：会话内切换思考强度，configure({ thinkingLevel }) 写入
+ *   pi.agent，与模型一样对下一次生成生效；合法值为 pi-ai 的 ModelThinkingLevel 七档。
+ *   不做模型支持度校验（ADR-0007）：不支持的等级由 provider 自行降级。
  * - GET /api/conversations/:id/entries：视图窗口有限，两个方向翻页——`before` 取更早的一页
  *   （"加载更早"），`after` + `upTo` 取缺口内的一页（断线重连后补齐中间缺失）。
  *   条目 ID 有空洞，客户端只用开区间边界（`before`/`after`/`upTo`）与 `hasMore`，
@@ -63,10 +66,15 @@
  * - GET /api/fs/image?path=<服务端绝对路径>：把本机图片文件当响应体返回，供对话里显示截图、
  *   二维码这类本地图片（模型只写路径，像素不进上下文；远程访问也能看到）。只认图片扩展名，
  *   单文件上限 `MAX_IMAGE_BYTES`；不列目录、不改文件。
+ * - GET /api/app/info：客户端版本信息——服务端版本号 + 安卓版清单（versionName / versionCode /
+ *   大小 / sha256 / 下载路径）；服务端没有放 APK 时 android 为 null。Web 设置菜单与移动端
+ *   检查更新都读它。
+ * - GET /api/app/android：安卓版 APK 本体（流式，需登录）。Web 设置菜单下载、移动端应用内
+ *   更新都用同一个地址；文件名与版本来自同目录的 latest.json。
  * - 静态资源：生产模式伺服 web/dist（npm run build 产物），npm start 直接可用。
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { getCurrentSystemPrompt, toToolDeclaration } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, toToolDeclaration, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type {
 	AgentChange,
 	Conversation,
@@ -110,7 +118,9 @@ import {
 } from "./auth.js";
 import { resolvePresetAgent, presetSummaries } from "./presets.js";
 import { buildModelCatalog } from "./providers.js";
+import { androidApkStream, readAndroidRelease, readAppVersion } from "./releases.js";
 import { RunningSessions } from "./runs.js";
+import { THINKING_LEVELS } from "./settings.js";
 import type { Stella } from "./stella.js";
 
 /** 观察窗口上限：初始 view 携带最近 config.entryWindow 条（默认 200），
@@ -247,6 +257,43 @@ export function createApp(stella: Stella): Hono {
 	// /api/health 在中间件内部放行（探针不该要凭据）。SSE 不需要特例：
 	// 实时通道用 fetch 读流，`Authorization` 头能正常带上。
 	if (gate !== undefined) app.use("/api/*", gate.middleware);
+
+	// —— 客户端版本与安卓安装包 ——
+	//
+	// 下载走鉴权后的 API，而不是公开静态目录：登录票据只放在请求头里，浏览器与移动端都
+	// 用 fetch 带 Authorization 取字节。APK 按流返回，不整块读进内存。
+
+	app.get("/api/app/info", (c) => {
+		const release = readAndroidRelease(stella.config.downloadsDir);
+		return c.json({
+			version: readAppVersion(),
+			android:
+				release === undefined
+					? null
+					: {
+							versionName: release.versionName,
+							versionCode: release.versionCode,
+							sizeBytes: release.sizeBytes,
+							sha256: release.sha256,
+							builtAt: release.builtAt,
+							downloadPath: "/api/app/android",
+						},
+		});
+	});
+
+	app.get("/api/app/android", (c) => {
+		const release = readAndroidRelease(stella.config.downloadsDir);
+		if (release === undefined) return c.json({ error: "服务端未提供安卓安装包" }, 404);
+		return c.body(androidApkStream(release), 200, {
+			"content-type": "application/vnd.android.package-archive",
+			"content-length": String(release.sizeBytes),
+			"content-disposition": `attachment; filename="stella-${release.versionName}.apk"`,
+			"cache-control": "no-store",
+			"x-content-type-options": "nosniff",
+			"x-stella-version-name": release.versionName,
+			"x-stella-version-code": String(release.versionCode),
+		});
+	});
 
 	// —— 模型目录：可用模型列表 + 默认模型 ——
 
@@ -529,7 +576,8 @@ export function createApp(stella: Stella): Hono {
 	 *
 	 * 空白没有消息，重新解析 `pi.agent` 与 `SkillSnapshot` 不会破坏提示前缀缓存；
 	 * 这修复了一个真实问题：空白创建后新增的技能（如 bilibili）原本不会出现在复用后的
-	 * 新会话里，因为技能清单在创建时已定格。模型与工作目录保持用户当前选择，不重置。
+	 * 新会话里，因为技能清单在创建时已定格。模型、工作目录与思考强度保持用户当前选择，
+	 * 不重置（它们都是会话内可手动调整的设置）。
 	 */
 	app.post("/api/conversations/:id/reuse", async (c) => {
 		const conversation = await requireConversation(stella, c.req.param("id"));
@@ -547,14 +595,13 @@ export function createApp(stella: Stella): Hono {
 			current.model ?? stella.defaultModel,
 			stella.skills.skills,
 		);
-		// 按预设重新解析能力；模型与 cwd 不在这次刷新范围内（用户可能已手动调过）。
+		// 按预设重新解析能力；模型、cwd、思考强度不在这次刷新范围内（用户可能已手动调过）。
 		const change: AgentChange = {
 			extensions: preset.extensions == null ? null : agent.extensions ?? [],
 			tools: preset.tools == null ? null : agent.tools ?? [],
 			modelTools: preset.modelTools == null ? null : agent.modelTools ?? [],
 			instructions: preset.instructions ?? null,
 			maxTurns: agent.maxTurns ?? stella.settings.runtime.defaultMaxTurns,
-			thinkingLevel: preset.thinkingLevel ?? null,
 		};
 		await conversation.configure(change, BACKGROUND_CONTEXT);
 		await conversation.commit(async (tx) => {
@@ -564,7 +611,7 @@ export function createApp(stella: Stella): Hono {
 		return c.json({ ok: true, id: conversation.id, preset: preset.id });
 	});
 
-	// —— 会话设置：工作目录 + 当前模型 ——
+	// —— 会话设置：工作目录、当前模型与思考强度 ——
 
 	app.get("/api/conversations/:id/settings", async (c) => {
 		const conversation = await requireConversation(stella, c.req.param("id"));
@@ -617,6 +664,31 @@ export function createApp(stella: Stella): Hono {
 		await conversation.configure({ model }, BACKGROUND_CONTEXT);
 		const agent = await conversation.agent(BACKGROUND_CONTEXT);
 		return c.json({ model: agent.model ?? null });
+	});
+
+	// —— 思考强度切换：configure({ thinkingLevel }) 写入 pi.agent，对下一次生成生效 ——
+	//
+	// 不做模型支持度校验（ADR-0007：「不支持思考的模型/provider 由 pi-ai 自行降级」）；
+	// 这里只拦住拼错的等级，避免 writing 一个 pi-durable 不认的值进 pi.agent。
+	app.put("/api/conversations/:id/thinking", async (c) => {
+		const conversation = await requireConversation(stella, c.req.param("id"));
+		if (conversation === undefined) return notFoundConversation(c);
+		let body: unknown;
+		try {
+			body = await c.req.json();
+		} catch {
+			return c.json({ error: "请求体应为 JSON" }, 400);
+		}
+		const thinkingLevel = readThinkingLevel(body);
+		if (thinkingLevel === undefined) {
+			return c.json(
+				{ error: `请求体应为 { thinkingLevel: "${THINKING_LEVELS.join('" | "')}" }` },
+				400,
+			);
+		}
+		await conversation.configure({ thinkingLevel }, BACKGROUND_CONTEXT);
+		const agent = await conversation.agent(BACKGROUND_CONTEXT);
+		return c.json({ thinkingLevel: agent.thinkingLevel });
 	});
 
 	// —— 服务端目录探测：工作目录选择器的路径发现 ——
@@ -1012,10 +1084,10 @@ export function createApp(stella: Stella): Hono {
 	return app;
 }
 
-/** 会话设置的响应体：cwd 是当前生效的工作目录（未显式设置时即默认工作区），model 是会话当前模型。 */
+/** 会话设置的响应体：cwd 是当前生效的工作目录，model / thinkingLevel 是会话当前模型与思考强度。 */
 function settingsPayload(
 	stella: Stella,
-	agent: { cwd?: string; model?: ModelRef },
+	agent: { cwd?: string; model?: ModelRef; thinkingLevel: ModelThinkingLevel },
 	preset: string | null,
 ): {
 	cwd: string;
@@ -1023,6 +1095,7 @@ function settingsPayload(
 	custom: boolean;
 	model: ModelRef | null;
 	preset: string | null;
+	thinkingLevel: ModelThinkingLevel;
 } {
 	return {
 		cwd: agent.cwd ?? stella.config.workspaceDir,
@@ -1030,6 +1103,7 @@ function settingsPayload(
 		custom: agent.cwd !== undefined,
 		model: agent.model ?? null, // 创建会话时已写入默认模型；null 仅在旧数据/异常兜底时出现
 		preset,
+		thinkingLevel: agent.thinkingLevel, // pi-durable 缺省为 off，不会是 undefined
 	};
 }
 
@@ -1041,6 +1115,14 @@ function readModelRef(body: unknown): ModelRef | undefined {
 	if (typeof provider !== "string" || provider.trim().length === 0) return undefined;
 	if (typeof modelId !== "string" || modelId.trim().length === 0) return undefined;
 	return { provider: provider.trim(), modelId: modelId.trim() };
+}
+
+/** 请求体 { thinkingLevel: ModelThinkingLevel }：不在七档之内的值（含拼写错误）返回 undefined。 */
+function readThinkingLevel(body: unknown): ModelThinkingLevel | undefined {
+	if (typeof body !== "object" || body === null) return undefined;
+	const level = (body as { thinkingLevel?: unknown }).thinkingLevel;
+	if (typeof level !== "string") return undefined;
+	return THINKING_LEVELS.find((candidate) => candidate === level);
 }
 
 /** 校验待切换的模型：provider 必须已装，modelId 最好在该 provider 目录里；不合法时返回中文提示。 */

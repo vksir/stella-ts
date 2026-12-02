@@ -1,7 +1,8 @@
 /**
  * Composer 席位（布局参考 dsh）：
  * - 大圆角输入卡：自动长高 textarea + 底部工具行。
- * - 左：加号（指令菜单）+ 工作区范围 / 工作目录；右：模型选择 + 停止 / 发送。
+ * - 左：加号（指令菜单）+ 工作区范围 / 工作目录；右：模型 + 思考强度选择 + 停止 / 发送。
+ *   模型位显示 `provider/modelId · 思考强度`；点开是两级菜单（根页：模型 / 思考强度）。
  * - 空白页在工作区行显示「工作区 + 标准模式」，与 dsh 同构；会话页模式在标题旁。
  * - 队列条：运行中排队项（插话/编辑/删除）+ busyEnter 切换。
  * - 用量固定在输入卡下方，和 dsh 的统计行一致；点开分解面板（详情栏也显示上下文）。
@@ -22,11 +23,13 @@ import {
 } from "react";
 import { store } from "../store/app-store";
 import { type CommandSpec, availableCommands, matchCommands, skillCommands, slashQuery, usageOf } from "../store/commands";
-import { fetchConversationSkills, modelKey, type ConversationSkill, type ModelInfo } from "../api";
+import { fetchConversationSkills, modelKey, THINKING_LEVELS, type ConversationSkill, type ModelInfo } from "../api";
 import { enterIntent, isComposingEvent } from "./composer-keys";
 import {
 	ActivityIcon,
+	CheckIcon,
 	ChevronDownIcon,
+	ChevronRightIcon,
 	FolderIcon,
 	PlusIcon,
 	SendIcon,
@@ -41,6 +44,7 @@ import { useApp, useSoftKeyboard } from "./hooks";
 import { modeLabel, presetOf } from "./preset";
 import { displayBaseName } from "./format";
 import { formatFirstToken, formatRate, type LiveRate } from "../store/live-rate";
+import { THINKING_LEVEL_HINT, thinkingLevelLabel } from "../store/thinking";
 import { WorkspaceBrowser, type WorkspaceBrowserMode } from "./WorkspaceBrowser";
 
 const INPUT_MAX_HEIGHT = 260;
@@ -516,7 +520,9 @@ export function PresetMode({
 	);
 }
 
-// —— 模型区：触发按钮 + 自绘下拉（每行右侧的星即收藏） ——
+// —— 模型区：触发按钮 + 自绘下拉（根页两行：模型 / 思考强度，各自下钻） ——
+
+type ModelPane = "root" | "model" | "thinking";
 
 function ModelArea(): ReactNode {
 	const app = useApp();
@@ -524,13 +530,16 @@ function ModelArea(): ReactNode {
 	const none = app.conversationId === undefined;
 	const current = app.workspace?.model ?? null;
 	const currentKey = current === null ? "" : modelKey(current);
+	const thinkingLevel = app.workspace?.thinkingLevel;
 	const [open, setOpen] = useState(false);
+	const [pane, setPane] = useState<ModelPane>("root");
 	const wrapRef = useRef<HTMLSpanElement>(null);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
 
 	const close = (restoreFocus: boolean): void => {
 		setOpen(false);
+		setPane("root");
 		if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
 	};
 
@@ -540,20 +549,24 @@ function ModelArea(): ReactNode {
 		const onPointerDown = (event: PointerEvent): void => {
 			if (event.target instanceof Node && wrapRef.current?.contains(event.target) === true) return;
 			setOpen(false);
+			setPane("root");
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [open]);
 
-	// 打开时把焦点放到当前模型那一行（找不到就第一行）
+	// 打开或切换面板时把焦点放到当前项（根页第一行 / 当前项；找不到就第一项）
 	useEffect(() => {
 		if (!open) return;
 		const menu = menuRef.current;
+		if (menu === null) return;
 		const target =
-			menu?.querySelector<HTMLElement>(".model-item.is-current .model-item-name") ??
-			menu?.querySelector<HTMLElement>(".model-item-name");
+			pane === "root"
+				? menu.querySelector<HTMLElement>(".model-cell")
+				: (menu.querySelector<HTMLElement>(".model-item.is-current .model-item-name") ??
+					menu.querySelector<HTMLElement>(".model-item-name"));
 		target?.focus();
-	}, [open]);
+	}, [open, pane]);
 
 	// 下拉靠模型区右边沿定位，而模型区在手机上并不贴屏：300px 的菜单会从左边溢出屏幕。
 	// 打开后量一次，超出就整体右移（桌面放得下，transform 保持空）。用 layout effect：
@@ -578,18 +591,22 @@ function ModelArea(): ReactNode {
 	}, [open]);
 
 	const currentInfo = catalog?.models.find((model) => modelKey(model) === currentKey);
-	const triggerLabel =
+	// 主界面一律显示 provider/modelId（provider 多时靠它区分），不再用模型友好名。
+	const modelLabel =
+		current === null ? (none ? "—" : "加载中…") : `${current.provider}/${current.modelId}`;
+	const levelLabel = thinkingLevel === undefined ? undefined : thinkingLevelLabel(thinkingLevel);
+	const triggerLabel = levelLabel === undefined ? modelLabel : `${modelLabel} · ${levelLabel}`;
+	const triggerTitle =
 		current === null
-			? none
-				? "—"
-				: "加载中…"
-			: (currentInfo?.name ?? `${current.provider}/${current.modelId}`);
+			? triggerLabel
+			: `${currentInfo?.name ?? current.modelId}（${currentInfo?.providerName ?? current.provider}）` +
+				(levelLabel === undefined ? "" : ` · 思考强度 ${levelLabel}`);
 
-	// 上下键在「模型名 / 收藏星」按钮之间移动（与原生下拉的键盘手感对齐）。
+	// 上下键在菜单内的按钮之间移动（与原生下拉的键盘手感对齐）。
 	const moveFocus = (step: number): void => {
 		const menu = menuRef.current;
 		if (menu === null) return;
-		const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")];
+		const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
 		if (buttons.length === 0) return;
 		const from = buttons.indexOf(document.activeElement as HTMLButtonElement);
 		const next = buttons[(from + step + buttons.length) % buttons.length];
@@ -602,20 +619,37 @@ function ModelArea(): ReactNode {
 			ref={triggerRef}
 			className="model-select"
 			type="button"
-			aria-label="当前会话使用的模型"
+			aria-label={`当前会话使用的模型与思考强度：${triggerLabel}`}
 			aria-haspopup="menu"
 			aria-expanded={open}
 			disabled={none || catalog === undefined}
-			title={triggerLabel}
-			onClick={() => setOpen(!open)}
+			title={triggerTitle}
+			onClick={() => {
+				if (open) close(true);
+				else {
+					setPane("root");
+					setOpen(true);
+				}
+			}}
 			onKeyDown={(event) => {
 				if (event.key === "ArrowDown") {
 					event.preventDefault();
+					setPane("root");
 					setOpen(true);
 				}
 			}}
 		>
-			<span className="model-label">{triggerLabel}</span>
+			<span className="model-label">
+				<span className="model-id">{modelLabel}</span>
+				{levelLabel !== undefined && (
+					<>
+						<span className="model-sep" aria-hidden="true">
+							·
+						</span>
+						<span className="model-effort">{levelLabel}</span>
+					</>
+				)}
+			</span>
 		</button>
 	);
 
@@ -655,13 +689,13 @@ function ModelArea(): ReactNode {
 					role="menuitem"
 					className="model-item-name"
 					aria-current={selected ? "true" : undefined}
-					title={model.name}
+					title={`${key} · ${model.name}`}
 					onClick={() => {
 						void store.switchModel(key);
 						close(true);
 					}}
 				>
-					{model.name}
+					<span className="model-item-text">{model.name}</span>
 				</button>
 				<button
 					type="button"
@@ -678,6 +712,8 @@ function ModelArea(): ReactNode {
 		);
 	};
 
+	const paneTitle = pane === "model" ? "模型" : "思考强度";
+
 	return (
 		<span className="model-wrap" ref={wrapRef}>
 			{trigger}
@@ -690,39 +726,115 @@ function ModelArea(): ReactNode {
 					ref={menuRef}
 					className="model-menu"
 					role="menu"
-					aria-label="选择模型"
+					aria-label={pane === "root" ? "模型与思考强度" : paneTitle}
 					onKeyDown={(event) => {
 						if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 							event.preventDefault();
 							moveFocus(event.key === "ArrowDown" ? 1 : -1);
 						} else if (event.key === "Escape") {
 							event.preventDefault();
-							close(true);
+							// Esc 先退出下钻面板，再关闭菜单（与 dsh 的两级菜单一致）。
+							if (pane === "root") close(true);
+							else setPane("root");
 						}
 					}}
 				>
-					{currentMissing && current !== null && (
-						<>
-							<div className="model-group-label">当前</div>
-							<div className="model-item is-current" role="none">
-								<button type="button" role="menuitem" className="model-item-name" onClick={() => close(true)}>
-									{`${current.provider}/${current.modelId}（当前）`}
-								</button>
-							</div>
-						</>
-					)}
-					{favoriteKeys.length > 0 && (
-						<>
-							<div className="model-group-label">★ 收藏</div>
-							{favoriteKeys.map((key) => renderRow(byKey.get(key)!))}
-						</>
-					)}
-					{groups.map((group) => (
-						<div key={group.provider} role="group" aria-label={group.label}>
-							<div className="model-group-label">{group.label}</div>
-							{group.models.map((model) => renderRow(model))}
+					{pane !== "root" && (
+						<div className="model-pane-head">
+							<button
+								type="button"
+								className="model-back"
+								aria-label="返回"
+								title="返回"
+								onClick={() => setPane("root")}
+							>
+								<ChevronRightIcon width={12} height={12} />
+							</button>
+							<span className="model-pane-title">{paneTitle}</span>
 						</div>
-					))}
+					)}
+					{pane === "root" && (
+						<>
+							<button
+								type="button"
+								role="menuitem"
+								className="model-cell"
+								title={modelLabel}
+								onClick={() => setPane("model")}
+							>
+								<span className="model-cell-label">模型</span>
+								<span className="model-cell-value">{modelLabel}</span>
+								<ChevronRightIcon width={12} height={12} />
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								className="model-cell"
+								title={levelLabel === undefined ? "思考强度" : `思考强度：${levelLabel}`}
+								onClick={() => setPane("thinking")}
+							>
+								<span className="model-cell-label">思考强度</span>
+								<span className="model-cell-value">{levelLabel ?? "—"}</span>
+								<ChevronRightIcon width={12} height={12} />
+							</button>
+							<p className="model-menu-note">{THINKING_LEVEL_HINT}</p>
+						</>
+					)}
+					{pane === "model" && (
+						<>
+							{currentMissing && current !== null && (
+								<>
+									<div className="model-group-label">当前</div>
+									<div className="model-item is-current" role="none">
+										<button type="button" role="menuitem" className="model-item-name" onClick={() => close(true)}>
+											<span className="model-item-text">{`${current.provider}/${current.modelId}（当前）`}</span>
+										</button>
+									</div>
+								</>
+							)}
+							{favoriteKeys.length > 0 && (
+								<>
+									<div className="model-group-label">★ 收藏</div>
+									{favoriteKeys.map((key) => renderRow(byKey.get(key)!))}
+								</>
+							)}
+							{groups.map((group) => (
+								<div key={group.provider} role="group" aria-label={group.label}>
+									<div className="model-group-label">
+										{group.label}
+										{group.label === group.provider ? null : (
+											<span className="model-group-id">{group.provider}</span>
+										)}
+									</div>
+									{group.models.map((model) => renderRow(model))}
+								</div>
+							))}
+						</>
+					)}
+					{pane === "thinking" && (
+						<div className="model-items" role="group" aria-label="思考强度">
+							{THINKING_LEVELS.map((level) => {
+								const selected = level === thinkingLevel;
+								return (
+									<div className={`model-item${selected ? " is-current" : ""}`} key={level} role="none">
+										<button
+											type="button"
+											role="menuitemradio"
+											aria-checked={selected}
+											className="model-item-name"
+											onClick={() => {
+												if (!selected) void store.switchThinkingLevel(level);
+												close(true);
+											}}
+										>
+											<span className="model-item-text">{thinkingLevelLabel(level)}</span>
+											{selected && <CheckIcon width={13} height={13} />}
+										</button>
+									</div>
+								);
+							})}
+						</div>
+					)}
 				</div>
 			)}
 		</span>
